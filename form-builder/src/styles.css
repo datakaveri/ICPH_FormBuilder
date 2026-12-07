@@ -5281,6 +5281,51 @@ button:disabled {
   padding: 22px 22px 96px;
 }
 
+.fill-error-toast {
+  position: fixed;
+  z-index: 1000;
+  top: 20px;
+  right: 20px;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: min(440px, calc(100vw - 32px));
+  padding: 14px 14px 14px 16px;
+  border: 1px solid #e7a8a2;
+  border-radius: 10px;
+  color: #8f1d16;
+  background: #fff5f4;
+  box-shadow: 0 12px 32px rgba(74, 25, 22, 0.2);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.fill-error-toast > svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.fill-error-toast > span {
+  flex: 1;
+}
+
+.fill-error-toast button {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: -5px -5px 0 0;
+  border: 0;
+  border-radius: 6px;
+  color: inherit;
+  background: transparent;
+}
+
+.fill-error-toast button:hover {
+  background: rgba(143, 29, 22, 0.08);
+}
+
 .fill-header,
 .fill-card {
   background: #fff;

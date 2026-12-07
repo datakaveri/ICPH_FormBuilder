@@ -14762,6 +14762,7 @@ function FillForm({ workspaceId, accessCode, entryId = "", checkpointAnswers = n
   const [externalChoices, setExternalChoices] = useState({});
   const [submissionSuccess, setSubmissionSuccess] = useState(false);
   const [status, setStatus] = useState({ kind: "busy", message: "Loading form..." });
+  const [errorToast, setErrorToast] = useState(null);
   const encodedWorkspaceId = workspaceId ? encodeURIComponent(workspaceRouteId(workspaceId)) : "";
   const encodedAccessCode = accessCode ? encodeURIComponent(normalizeAccessCodeInput(accessCode)) : "";
   const formApiBase = accessCode
@@ -14789,6 +14790,16 @@ function FillForm({ workspaceId, accessCode, entryId = "", checkpointAnswers = n
   // Use the stateful native renderer for code-based collection so the field
   // agent's answers can be saved as a respondent checkpoint before submission.
   const useOdkViewer = Boolean(formXml && !accessCode && !adminCheckpointIdentifier && !hasGroupSections && !hasChoiceQuestions && !hasBarcodeQuestions && !editingEntry && !entryId && checkpointAnswers === null && !resumePrimaryIdentifierValue && !resumeCheckpointIdentifier);
+
+  useEffect(() => {
+    if (status.kind !== "error" || !status.message) {
+      setErrorToast(null);
+      return undefined;
+    }
+    setErrorToast(status.message);
+    const timeout = window.setTimeout(() => setErrorToast(null), 8000);
+    return () => window.clearTimeout(timeout);
+  }, [status.kind, status.message]);
 
   useEffect(() => {
     setActiveGroupPage(0);
@@ -15212,6 +15223,13 @@ function FillForm({ workspaceId, accessCode, entryId = "", checkpointAnswers = n
   if (!form) {
     return (
       <div className="fill-shell">
+        {errorToast ? (
+          <div className="fill-error-toast" role="alert" aria-live="assertive">
+            <AlertCircle size={18} aria-hidden="true" />
+            <span>{errorToast}</span>
+            <button type="button" aria-label="Dismiss error" onClick={() => setErrorToast(null)}><X size={16} /></button>
+          </div>
+        ) : null}
         <header className="fill-header">
           <div className="fill-header-main">
             {onBackToRespondent ? (
@@ -15224,9 +15242,6 @@ function FillForm({ workspaceId, accessCode, entryId = "", checkpointAnswers = n
             <p>{accessCode ? `Respondent code ${normalizeAccessCodeInput(accessCode)}` : "Loading workspace"}</p>
             </div>
           </div>
-          <div className="fill-header-actions">
-            <div className={`status-line ${status.kind}`}><AlertCircle size={16} /> <span>{status.message}</span></div>
-          </div>
         </header>
       </div>
     );
@@ -15234,6 +15249,13 @@ function FillForm({ workspaceId, accessCode, entryId = "", checkpointAnswers = n
 
   return (
     <div className={`fill-shell ${useOdkViewer ? "odk-fill-shell" : ""}`}>
+      {errorToast ? (
+        <div className="fill-error-toast" role="alert" aria-live="assertive">
+          <AlertCircle size={18} aria-hidden="true" />
+          <span>{errorToast}</span>
+          <button type="button" aria-label="Dismiss error" onClick={() => setErrorToast(null)}><X size={16} /></button>
+        </div>
+      ) : null}
       <header className={`fill-header ${useOdkViewer ? "odk-view-header" : ""}`}>
         {!useOdkViewer ? (
           <div className="fill-header-main">
@@ -15264,10 +15286,6 @@ function FillForm({ workspaceId, accessCode, entryId = "", checkpointAnswers = n
               <button className={languageMode === "secondary" ? "active" : ""} type="button" onClick={() => setLanguageMode("secondary")}>{secondaryLanguage}</button>
             </div>
           ) : null}
-          <div className={`status-line ${status.kind}`}>
-            {status.kind === "ok" ? <Check size={16} /> : <AlertCircle size={16} />}
-            <span>{status.message}</span>
-          </div>
         </div>
 	      </header>
 	      <main className={`fill-card ${useOdkViewer ? "odk-fill-card" : ""}`}>
