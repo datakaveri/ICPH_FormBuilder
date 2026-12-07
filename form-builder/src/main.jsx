@@ -1267,6 +1267,11 @@ function validateAnswers(form, answers, questionSubset = null) {
   const calculated = computeCalculatedAnswers(form, answers);
   const errors = [];
   const errorQuestionIds = [];
+  const questionDisplay = (question) => {
+    const label = plainFormText(displayFormText(question.label)).replace(/\s+/g, " ").trim() || question.name || "Question";
+    const name = String(question.name || "").trim();
+    return `Question "${label}"${name ? ` (${name})` : ""}`;
+  };
   for (const question of questionSubset || visibleQuestions(form, calculated)) {
     // Group headers hold no answer; "required" on a group row means nothing in ODK.
     if (question.type === "note" || question.type === "calculate" || STRUCTURAL_TYPES.has(question.type)) continue;
@@ -1277,18 +1282,39 @@ function validateAnswers(form, answers, questionSubset = null) {
       ? Boolean(evaluateXlsExpression(question.requiredExpression, scopedAnswers, value))
       : false;
     if ((question.required || requiredByExpression) && String(value).trim() === "") {
-      errors.push(`${plainFormText(question.label) || question.name}${question.repeatIndex ? ` (repeat ${question.repeatIndex})` : ""} is required.`);
+      errors.push(`${questionDisplay(question)}${question.repeatIndex ? ` (repeat ${question.repeatIndex})` : ""} is required.`);
       errorQuestionIds.push(question.id);
     }
     if (String(value).trim() && question.constraint?.trim()) {
       const ok = Boolean(evaluateXlsExpression(question.constraint, scopedAnswers, value));
       if (!ok) {
-        errors.push(plainFormText(question.constraintMessage) || `${plainFormText(question.label) || question.name} does not satisfy its constraint.`);
+        const constraintMessage = plainFormText(question.constraintMessage).replace(/\s+/g, " ").trim();
+        errors.push(constraintMessage
+          ? `${questionDisplay(question)}: ${constraintMessage}`
+          : `${questionDisplay(question)} does not satisfy its constraint.`);
         errorQuestionIds.push(question.id);
       }
     }
   }
   return { answers: calculated, errors, errorQuestionIds };
+}
+
+function shouldShowFillStatusToast(status) {
+  if (status?.kind === "error") return Boolean(status.message);
+  if (status?.kind !== "ok" || !status.message) return false;
+  return /(checkpoint changes saved|checkpoint saved (?:on this device|and synced)|submitted and synced|entry updated and synced|saved on this device\.|incomplete response submitted successfully|no changes to save\. no edit was recorded)/i.test(status.message);
+}
+
+function FillStatusToast({ toast, onDismiss }) {
+  if (!toast) return null;
+  const isError = toast.kind === "error";
+  return (
+    <div className={`fill-status-toast ${isError ? "error" : "success"}`} role={isError ? "alert" : "status"} aria-live={isError ? "assertive" : "polite"}>
+      {isError ? <AlertCircle size={18} aria-hidden="true" /> : <CheckCircle2 size={18} aria-hidden="true" />}
+      <span>{toast.message}</span>
+      <button type="button" aria-label="Dismiss notification" onClick={onDismiss}><X size={16} /></button>
+    </div>
+  );
 }
 
 const OFFLINE_MESSAGE = "You are offline. Connect to the internet and try again.";
@@ -14762,7 +14788,7 @@ function FillForm({ workspaceId, accessCode, entryId = "", checkpointAnswers = n
   const [externalChoices, setExternalChoices] = useState({});
   const [submissionSuccess, setSubmissionSuccess] = useState(false);
   const [status, setStatus] = useState({ kind: "busy", message: "Loading form..." });
-  const [errorToast, setErrorToast] = useState(null);
+  const [statusToast, setStatusToast] = useState(null);
   const encodedWorkspaceId = workspaceId ? encodeURIComponent(workspaceRouteId(workspaceId)) : "";
   const encodedAccessCode = accessCode ? encodeURIComponent(normalizeAccessCodeInput(accessCode)) : "";
   const formApiBase = accessCode
@@ -14792,12 +14818,12 @@ function FillForm({ workspaceId, accessCode, entryId = "", checkpointAnswers = n
   const useOdkViewer = Boolean(formXml && !accessCode && !adminCheckpointIdentifier && !hasGroupSections && !hasChoiceQuestions && !hasBarcodeQuestions && !editingEntry && !entryId && checkpointAnswers === null && !resumePrimaryIdentifierValue && !resumeCheckpointIdentifier);
 
   useEffect(() => {
-    if (status.kind !== "error" || !status.message) {
-      setErrorToast(null);
+    if (!shouldShowFillStatusToast(status)) {
+      setStatusToast(null);
       return undefined;
     }
-    setErrorToast(status.message);
-    const timeout = window.setTimeout(() => setErrorToast(null), 8000);
+    setStatusToast({ kind: status.kind, message: status.message });
+    const timeout = window.setTimeout(() => setStatusToast(null), status.kind === "error" ? 8000 : 5000);
     return () => window.clearTimeout(timeout);
   }, [status.kind, status.message]);
 
@@ -15223,13 +15249,7 @@ function FillForm({ workspaceId, accessCode, entryId = "", checkpointAnswers = n
   if (!form) {
     return (
       <div className="fill-shell">
-        {errorToast ? (
-          <div className="fill-error-toast" role="alert" aria-live="assertive">
-            <AlertCircle size={18} aria-hidden="true" />
-            <span>{errorToast}</span>
-            <button type="button" aria-label="Dismiss error" onClick={() => setErrorToast(null)}><X size={16} /></button>
-          </div>
-        ) : null}
+        <FillStatusToast toast={statusToast} onDismiss={() => setStatusToast(null)} />
         <header className="fill-header">
           <div className="fill-header-main">
             {onBackToRespondent ? (
@@ -15249,13 +15269,7 @@ function FillForm({ workspaceId, accessCode, entryId = "", checkpointAnswers = n
 
   return (
     <div className={`fill-shell ${useOdkViewer ? "odk-fill-shell" : ""}`}>
-      {errorToast ? (
-        <div className="fill-error-toast" role="alert" aria-live="assertive">
-          <AlertCircle size={18} aria-hidden="true" />
-          <span>{errorToast}</span>
-          <button type="button" aria-label="Dismiss error" onClick={() => setErrorToast(null)}><X size={16} /></button>
-        </div>
-      ) : null}
+      <FillStatusToast toast={statusToast} onDismiss={() => setStatusToast(null)} />
       <header className={`fill-header ${useOdkViewer ? "odk-view-header" : ""}`}>
         {!useOdkViewer ? (
           <div className="fill-header-main">
@@ -15380,8 +15394,19 @@ function EntryViewer({ workspaceId = "", accessCode = "", entryId = "", checkpoi
   const [form, setForm] = useState(null);
   const [entry, setEntry] = useState(null);
   const [status, setStatus] = useState({ kind: "busy", message: "Loading entry..." });
+  const [statusToast, setStatusToast] = useState(null);
   const answers = form && entry ? computeCalculatedAnswers(form, normalizeStoredRepeatAnswers(form, entry.answers || {})) : {};
   const questionsToShow = form ? visibleQuestions(form, answers) : [];
+
+  useEffect(() => {
+    if (!shouldShowFillStatusToast(status)) {
+      setStatusToast(null);
+      return undefined;
+    }
+    setStatusToast({ kind: status.kind, message: status.message });
+    const timeout = window.setTimeout(() => setStatusToast(null), status.kind === "error" ? 8000 : 5000);
+    return () => window.clearTimeout(timeout);
+  }, [status.kind, status.message]);
 
   useEffect(() => {
     async function loadEntry() {
@@ -15440,6 +15465,7 @@ function EntryViewer({ workspaceId = "", accessCode = "", entryId = "", checkpoi
   if (!form || !entry) {
     return (
       <div className="fill-shell">
+        <FillStatusToast toast={statusToast} onDismiss={() => setStatusToast(null)} />
         <div className={`status-line ${status.kind}`}><AlertCircle size={16} /> <span>{status.message}</span></div>
       </div>
     );
@@ -15447,6 +15473,7 @@ function EntryViewer({ workspaceId = "", accessCode = "", entryId = "", checkpoi
 
   return (
     <div className="fill-shell">
+      <FillStatusToast toast={statusToast} onDismiss={() => setStatusToast(null)} />
       <header className="fill-header">
         <div>
           <h1>{form.title}</h1>
@@ -15454,10 +15481,6 @@ function EntryViewer({ workspaceId = "", accessCode = "", entryId = "", checkpoi
         </div>
         <div className="fill-header-actions">
           {workspaceId ? <button className="primary small" type="button" onClick={editViewedResponse}><TextCursorInput size={14} /> Edit</button> : null}
-          <div className={`status-line ${status.kind}`}>
-            {status.kind === "ok" ? <Check size={16} /> : <AlertCircle size={16} />}
-            <span>{status.message}</span>
-          </div>
         </div>
       </header>
       <main className="fill-card entry-view-card">
