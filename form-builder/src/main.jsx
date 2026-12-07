@@ -1299,6 +1299,27 @@ function validateAnswers(form, answers, questionSubset = null) {
   return { answers: calculated, errors, errorQuestionIds };
 }
 
+function freshFormAnswers(form = {}) {
+  const answers = {};
+  for (const question of form.questions || []) {
+    const browserDefault = browserDefaultValue(question);
+    if (browserDefault) answers[question.name] = browserDefault;
+    if (question.type === "today" && !answers[question.name]) answers[question.name] = todayString();
+    if (question.type === "start" && !answers[question.name]) answers[question.name] = localTimestamp();
+    if (question.type === "deviceid" && !answers[question.name]) {
+      const storageKey = "icph_device_id";
+      try {
+        const existing = window.localStorage.getItem(storageKey) || crypto.randomUUID();
+        window.localStorage.setItem(storageKey, existing);
+        answers[question.name] = existing;
+      } catch {
+        answers[question.name] = "browser-device";
+      }
+    }
+  }
+  return normalizeStoredRepeatAnswers(form, answers);
+}
+
 function shouldShowFillStatusToast(status) {
   if (status?.kind === "error") return Boolean(status.message);
   if (status?.kind !== "ok" || !status.message) return false;
@@ -14783,6 +14804,7 @@ function FillForm({ workspaceId, accessCode, entryId = "", checkpointAnswers = n
   const cachedPackageRef = useRef(null);
   const [activeGroupPage, setActiveGroupPage] = useState(0);
   const [validationTargetQuestionId, setValidationTargetQuestionId] = useState("");
+  const [freshResponseKey, setFreshResponseKey] = useState(0);
   const [editingEntry, setEditingEntry] = useState(null);
   const [languageMode, setLanguageMode] = useState("default");
   const [externalChoices, setExternalChoices] = useState({});
@@ -14946,23 +14968,7 @@ function FillForm({ workspaceId, accessCode, entryId = "", checkpointAnswers = n
         }
         setCachedAttachmentUrls(attachmentUrls);
         setOfflineReady(Boolean(accessCode && packageCached));
-        const defaults = {};
-        for (const question of publishedForm.questions || []) {
-          const browserDefault = browserDefaultValue(question);
-          if (browserDefault) defaults[question.name] = browserDefault;
-          if (question.type === "today" && !defaults[question.name]) defaults[question.name] = todayString();
-          if (question.type === "start" && !defaults[question.name]) defaults[question.name] = localTimestamp();
-          if (question.type === "deviceid" && !defaults[question.name]) {
-            const storageKey = "icph_device_id";
-            try {
-              const existing = window.localStorage.getItem(storageKey) || crypto.randomUUID();
-              window.localStorage.setItem(storageKey, existing);
-              defaults[question.name] = existing;
-            } catch {
-              defaults[question.name] = "browser-device";
-            }
-          }
-        }
+        const defaults = freshFormAnswers(publishedForm);
         let loadedCheckpointAnswers = checkpointAnswers && typeof checkpointAnswers === "object" ? checkpointAnswers : null;
         let loadedCheckpointIdentifierValue = resumePrimaryIdentifierValue;
         if (adminCheckpointIdentifier) {
@@ -15031,8 +15037,11 @@ function FillForm({ workspaceId, accessCode, entryId = "", checkpointAnswers = n
           }, () => {});
         }
         setSubmissionSuccess(false);
+        const justSubmitted = new URLSearchParams(window.location.search).get("submitted") === "1";
         setStatus(accessRevoked
           ? { kind: "error", message: "Your access to this form was removed. Previously saved work remains on this device; unsaved answers cannot be saved." }
+          : justSubmitted
+          ? { kind: "ok", message: "Submitted and synced." }
           : packageCached
           ? { kind: "ok", message: accessCode
             ? loadedCheckpointAnswers
@@ -15080,6 +15089,26 @@ function FillForm({ workspaceId, accessCode, entryId = "", checkpointAnswers = n
   function goBackGroupPage() {
     setStatus({ kind: "ok", message: "Ready" });
     setActiveGroupPage((current) => Math.max(current - 1, 0));
+  }
+
+  function startFreshResponse() {
+    const newAnswers = freshFormAnswers(form);
+    setAnswers(newAnswers);
+    setActiveGroupPage(0);
+    setValidationTargetQuestionId("");
+    setSubmissionSuccess(false);
+    setFreshResponseKey((current) => current + 1);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    const startLocationQuestion = form.questions?.find((question) => question.type === "start-geopoint");
+    if (startLocationQuestion && navigator.geolocation && !newAnswers[startLocationQuestion.name]) {
+      navigator.geolocation.getCurrentPosition((position) => {
+        const coords = position.coords;
+        setAnswers((current) => ({
+          ...current,
+          [startLocationQuestion.name]: [coords.latitude, coords.longitude, coords.altitude || 0, coords.accuracy || ""].join(" ")
+        }));
+      }, () => {});
+    }
   }
 
   async function submitEntry() {
@@ -15154,8 +15183,8 @@ function FillForm({ workspaceId, accessCode, entryId = "", checkpointAnswers = n
         : result.queued
           ? { kind: "ok", message: "Saved on this device. It will sync when the connection is available." }
           : { kind: "ok", message: editingEntry || entryId ? "Entry updated and synced." : "Submitted and synced." });
-      setSubmissionSuccess(!result.unchanged);
-      if (!editingEntry && !entryId) setAnswers({});
+      if (!result.error && !result.unchanged && !editingEntry && !entryId) startFreshResponse();
+      else setSubmissionSuccess(!result.unchanged);
     } catch (error) {
       setStatus({ kind: "error", message: error.message || String(error) });
     }
@@ -15193,7 +15222,7 @@ function FillForm({ workspaceId, accessCode, entryId = "", checkpointAnswers = n
             body: JSON.stringify({ userId: adminCheckpointUserId, answers: checkpointData })
           });
           notifyCollectionChanged();
-          window.location.assign(`/entry/${encodeURIComponent(workspaceRouteId(workspaceId))}/${encodeURIComponent(result.entry.id)}?submitted=1`);
+          window.location.assign(`/fill/${encodeURIComponent(workspaceRouteId(workspaceId))}?submitted=1`);
           return;
         }
         const result = await requestJson(`${formApiBase}/checkpoints/${encodeURIComponent(adminCheckpointIdentifier)}`, {
@@ -15302,7 +15331,7 @@ function FillForm({ workspaceId, accessCode, entryId = "", checkpointAnswers = n
           ) : null}
         </div>
 	      </header>
-	      <main className={`fill-card ${useOdkViewer ? "odk-fill-card" : ""}`}>
+      <main key={freshResponseKey} className={`fill-card ${useOdkViewer ? "odk-fill-card" : ""}`}>
 	        {!useOdkViewer && hasGroupSections ? (
 	          <div className="group-page-progress" aria-label="Form sections">
 	            <span>Section {Math.min(activeGroupPage + 1, groupPages.length)} of {groupPages.length}</span>
@@ -15327,7 +15356,7 @@ function FillForm({ workspaceId, accessCode, entryId = "", checkpointAnswers = n
                 : result?.queued
                   ? { kind: "ok", message: "Saved on this device. It will sync when the connection is available." }
                   : { kind: "ok", message: "Submitted and synced." });
-              setSubmissionSuccess(true);
+              setSubmissionSuccess(false);
             }}
 	            onError={(error) => setStatus({ kind: "error", message: error?.message || String(error) })}
 	          />
