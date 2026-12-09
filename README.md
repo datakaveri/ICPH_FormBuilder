@@ -82,6 +82,34 @@ Open the app:
 http://localhost:5174
 ```
 
+The local Keycloak setup creates these sample app accounts:
+
+| Username | Password | Role |
+|---|---|---|
+| `admin` | `password` | Study Lead |
+| `dashboardadmin` | `dashboardadmin` | Admin Dashboard |
+| `fieldagent` | `password` | Field Agent |
+
+The existing `icph-admin` Keycloak role is renamed to `icph-study-lead` so
+existing form-management users keep their access. A new `icph-admin` role is
+created for the cross-project dashboard. If you already have the Keycloak
+Docker volume from an earlier install, apply this one-time role update before
+starting the app:
+
+```bash
+docker compose run --rm keycloak-setup
+docker compose up --build -d
+```
+
+After this role update, sign out and back in so the browser receives the new
+Keycloak role claim.
+
+For a new install, `docker compose up --build -d` runs Keycloak setup as part
+of startup. The admin dashboard is available at `http://localhost:5174` after
+signing in with the dashboard account. It shows project status, form counts,
+published form counts, and submission counts. Change the sample passwords in
+`.env` before using the app beyond local development.
+
 The API is exposed at:
 
 ```text

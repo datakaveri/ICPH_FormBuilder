@@ -46,6 +46,7 @@ const keycloakIssuer = `${keycloakPublicUrl}/realms/${keycloakRealm}`;
 const offlineSignInDays = Math.max(1, Number(process.env.OFFLINE_SIGN_IN_DAYS) || 7);
 const keycloakKeys = createRemoteJWKSet(new URL(`${keycloakUrl}/realms/${keycloakRealm}/protocol/openid-connect/certs`));
 const ADMIN_ROLE = "icph-admin";
+const STUDY_LEAD_ROLE = "icph-study-lead";
 const FIELD_AGENT_ROLE = "icph-field-agent";
 const activeSubmissionRequests = new Map();
 const requestContext = new AsyncLocalStorage();
@@ -190,7 +191,7 @@ async function requireRole(req, ...roles) {
     error.statusCode = 403;
     throw error;
   }
-  if (user.roles.includes(ADMIN_ROLE) && user.username === legacyOwnerUsername && !legacyOwnershipClaimed.has(user.id)) {
+  if (user.roles.includes(STUDY_LEAD_ROLE) && user.username === legacyOwnerUsername && !legacyOwnershipClaimed.has(user.id)) {
     await store.claimLegacyOwnership(user.id);
     legacyOwnershipClaimed.add(user.id);
   }
@@ -267,7 +268,7 @@ async function searchKeycloakUsers(search, { exact = false, limit = 10 } = {}) {
     );
     if (!roleResponse.ok) throw new Error(`Could not inspect roles for Keycloak user "${user.username}" (${roleResponse.status}).`);
     const roles = await roleResponse.json();
-    const isAdmin = roles.some((role) => role.name === ADMIN_ROLE);
+    const isAdmin = roles.some((role) => role.name === STUDY_LEAD_ROLE);
     const isFieldAgent = roles.some((role) => role.name === FIELD_AGENT_ROLE);
     if (!isAdmin && !isFieldAgent) return null;
     return {
@@ -277,6 +278,30 @@ async function searchKeycloakUsers(search, { exact = false, limit = 10 } = {}) {
     };
   }));
   return appUsers.filter(Boolean);
+}
+
+async function addProjectOwnerNames(projects) {
+  const owners = [...new Set(projects.map((project) => project.studyLeadId).filter(Boolean))];
+  if (!owners.length) return projects;
+  const names = new Map();
+  try {
+    const token = await keycloakDirectoryAccessToken();
+    await Promise.all(owners.map(async (id) => {
+      const response = await fetch(
+        `${keycloakUrl}/admin/realms/${encodeURIComponent(keycloakRealm)}/users/${encodeURIComponent(id)}`,
+        { headers: { authorization: `Bearer ${token}` } }
+      );
+      if (!response.ok) return;
+      const user = await response.json();
+      names.set(id, [user.firstName, user.lastName].filter(Boolean).join(" ") || user.username || id);
+    }));
+  } catch (error) {
+    console.warn("[admin dashboard] Could not resolve study lead names from Keycloak:", error.message);
+  }
+  return projects.map((project) => ({
+    ...project,
+    studyLead: names.get(project.studyLeadId) || project.studyLeadId || "—"
+  }));
 }
 
 function cleanRespondentAccessCode(value) {
@@ -604,7 +629,7 @@ async function requireFieldAgentWorkspace(workspaceId, { allowDeleted = false } 
   const cleanId = cleanWorkspaceId(workspaceId);
   const user = currentRequestUser();
   if (!user) throw new Error("Login required.");
-  if (user.roles.includes(ADMIN_ROLE)) return requireWorkspace(cleanId, { allowDeleted });
+  if (user.roles.includes(STUDY_LEAD_ROLE)) return requireWorkspace(cleanId, { allowDeleted });
   if (user.roles.includes(FIELD_AGENT_ROLE) && (
     await store.fieldAgentWorkspaceAccess(cleanId, user.id)
     || requestContext.getStore()?.allowRevokedSyncWorkspaceId === cleanId
@@ -1268,7 +1293,7 @@ async function findWorkspaceByRespondentCode(value, { allowDeleted = false, allo
     throw error;
   }
   const user = currentRequestUser();
-  const activeAccess = user?.roles?.includes(ADMIN_ROLE) || await store.fieldAgentWorkspaceAccess(found.workspace_id, user?.id || "");
+  const activeAccess = user?.roles?.includes(STUDY_LEAD_ROLE) || await store.fieldAgentWorkspaceAccess(found.workspace_id, user?.id || "");
   if (!activeAccess && allowRevokedSync && user?.roles?.includes(FIELD_AGENT_ROLE)
       && String(payload.sourceWorkspaceId || "") === found.workspace_id
       && String(payload.clientSubmissionId || "").trim()
@@ -1547,7 +1572,7 @@ async function savePublicCheckpoint(value, payload, user) {
 }
 
 async function markPublicCheckpointForReview(value, payload, user) {
-  if (!user.roles.includes(FIELD_AGENT_ROLE) || user.roles.includes(ADMIN_ROLE)) {
+  if (!user.roles.includes(FIELD_AGENT_ROLE) || user.roles.includes(STUDY_LEAD_ROLE)) {
     const error = new Error("Only field agents can request checkpoint review.");
     error.statusCode = 403;
     throw error;
@@ -2673,7 +2698,7 @@ function entryInstanceName(draft, answers, submittedAt) {
 }
 
 function fieldAgentDataOwnerId(user = currentRequestUser()) {
-  return user?.roles?.includes(FIELD_AGENT_ROLE) && !user.roles.includes(ADMIN_ROLE) ? user.id : null;
+  return user?.roles?.includes(FIELD_AGENT_ROLE) && !user.roles.includes(STUDY_LEAD_ROLE) ? user.id : null;
 }
 
 function readEntries(workspaceId, userId = null) {
@@ -3104,7 +3129,7 @@ function stableJson(value) {
 async function assertEntryMutationAllowed(draft, entries, answers, entryId = "", user = null) {
   const settings = normalizeResponseSettings(draft);
   const requestedEntryId = String(entryId || "").trim();
-  if (requestedEntryId && !settings.allowResponseEdits && !user?.roles?.includes(ADMIN_ROLE)) {
+  if (requestedEntryId && !settings.allowResponseEdits && !user?.roles?.includes(STUDY_LEAD_ROLE)) {
     const error = new Error("Responses cannot be changed after submission for this form.");
     error.statusCode = 403;
     throw error;
@@ -3262,7 +3287,7 @@ async function submitEntryUnlocked(requestedWorkspaceId, payload, user, { allowD
       instanceName: entryInstanceName(loaded.draft, answers, existing[index].submittedAt || submittedAt),
       answers
     };
-    if (user.roles?.includes(ADMIN_ROLE)) {
+    if (user.roles?.includes(STUDY_LEAD_ROLE)) {
       const editorProfile = await store.getUserProfile(user.id);
       const adminEdit = {
         userId: user.id,
@@ -3305,7 +3330,7 @@ async function submitEntryUnlocked(requestedWorkspaceId, payload, user, { allowD
           instanceXml,
           answers
         };
-        if (user.roles?.includes(ADMIN_ROLE)) Object.assign(entry, await adminEditAudit(user, originalEntry, submittedAt));
+        if (user.roles?.includes(STUDY_LEAD_ROLE)) Object.assign(entry, await adminEditAudit(user, originalEntry, submittedAt));
         if (uploadSummaries.length) entry.attachments = [...(entry.attachments || []), ...uploadSummaries];
         await store.markEntrySubmitted(workspaceId, entry);
         for (const upload of uploads) await store.putEntryAttachment(workspaceId, entry.id, upload);
@@ -3373,7 +3398,7 @@ async function submitOdkEntryUnlocked(requestedWorkspaceId, payload, user, { all
       answers,
       instanceName: String(answers.instanceName || "").trim() || entryInstanceName(loaded.draft, answers, existing[index].submittedAt || submittedAt)
     };
-    if (user.roles?.includes(ADMIN_ROLE)) {
+    if (user.roles?.includes(STUDY_LEAD_ROLE)) {
       const editorProfile = await store.getUserProfile(user.id);
       const adminEdit = {
         userId: user.id,
@@ -3411,7 +3436,7 @@ async function submitOdkEntryUnlocked(requestedWorkspaceId, payload, user, { all
           instanceName: entryInstanceName(loaded.draft, answers, submittedAt),
           answers
         };
-        if (user.roles?.includes(ADMIN_ROLE)) Object.assign(entry, await adminEditAudit(user, originalEntry, submittedAt));
+        if (user.roles?.includes(STUDY_LEAD_ROLE)) Object.assign(entry, await adminEditAudit(user, originalEntry, submittedAt));
         await store.markEntrySubmitted(workspaceId, entry);
         await deleteRespondentCheckpoint(workspaceId, answers[primaryIdentifierVariable], user.id);
         return { ok: true, workspaceId, entry, entries: await readEntries(workspaceId, fieldAgentDataOwnerId(user)), updated: true };
@@ -3662,13 +3687,13 @@ async function formMeta(cleanId, row, folders) {
 async function listForms() {
   const folders = await readFolders();
   const user = currentRequestUser();
-  if (user?.roles.includes(FIELD_AGENT_ROLE) && !user.roles.includes(ADMIN_ROLE)) {
+  if (user?.roles.includes(FIELD_AGENT_ROLE) && !user.roles.includes(STUDY_LEAD_ROLE)) {
     await store.updateFolderMemberRolesForUser(user.id, "field-agent");
   }
   const forms = [];
   for (const row of await store.formSummaries()) {
     if (user) {
-      const canManage = user.roles.includes(ADMIN_ROLE) && await store.workspaceAccess(row.workspace_id, user.id);
+      const canManage = user.roles.includes(STUDY_LEAD_ROLE) && await store.workspaceAccess(row.workspace_id, user.id);
       const canCollect = user.roles.includes(FIELD_AGENT_ROLE) && await store.fieldAgentWorkspaceAccess(row.workspace_id, user.id);
       if (!canManage && !canCollect) continue;
     }
@@ -3780,7 +3805,7 @@ const server = createServer((req, res) => requestContext.run({ user: null }, asy
       return jsonResponse(res, 200, { ok: true, url: keycloakPublicUrl, realm: keycloakRealm, clientId: keycloakClientId, offlineSignInDays });
     }
     if (pathname === "/api/profile" && ["GET", "PUT"].includes(req.method)) {
-      const profileUser = await requireRole(req, ADMIN_ROLE, FIELD_AGENT_ROLE);
+      const profileUser = await requireRole(req, STUDY_LEAD_ROLE, FIELD_AGENT_ROLE);
       if (req.method === "GET") {
         const profile = await store.getUserProfile(profileUser.id);
         return jsonResponse(res, 200, {
@@ -3799,7 +3824,7 @@ const server = createServer((req, res) => requestContext.run({ user: null }, asy
       return jsonResponse(res, 200, { ok: true, ...profile });
     }
     if (pathname.startsWith("/api/notifications")) {
-      const notificationUser = await requireRole(req, ADMIN_ROLE, FIELD_AGENT_ROLE);
+      const notificationUser = await requireRole(req, STUDY_LEAD_ROLE, FIELD_AGENT_ROLE);
       if (req.method === "GET" && pathname === "/api/notifications") {
         return jsonResponse(res, 200, { ok: true, notifications: await store.listNotifications(notificationUser.id) });
       }
@@ -3831,16 +3856,16 @@ const server = createServer((req, res) => requestContext.run({ user: null }, asy
       }
     }
     // Collection routes: filling in and reviewing published forms by form code.
-    const collector = pathname.startsWith("/api/public/") ? await requireRole(req, FIELD_AGENT_ROLE, ADMIN_ROLE) : null;
+    const collector = pathname.startsWith("/api/public/") ? await requireRole(req, FIELD_AGENT_ROLE, STUDY_LEAD_ROLE) : null;
     if (req.method === "GET" && pathname === "/api/public/forms/access-revocations") {
-      const revocations = collector.roles.includes(FIELD_AGENT_ROLE) && !collector.roles.includes(ADMIN_ROLE)
+      const revocations = collector.roles.includes(FIELD_AGENT_ROLE) && !collector.roles.includes(STUDY_LEAD_ROLE)
         ? await store.pendingFormAccessRevocations(collector.id)
         : [];
       return jsonResponse(res, 200, { ok: true, revocations });
     }
     const accessRevocationCompleteMatch = pathname.match(/^\/api\/public\/forms\/([^/]+)\/access-revocation\/complete$/);
     if (req.method === "POST" && accessRevocationCompleteMatch) {
-      if (!collector.roles.includes(FIELD_AGENT_ROLE) || collector.roles.includes(ADMIN_ROLE)) {
+      if (!collector.roles.includes(FIELD_AGENT_ROLE) || collector.roles.includes(STUDY_LEAD_ROLE)) {
         const error = new Error("Only field agents can complete a form access revocation sync.");
         error.statusCode = 403;
         throw error;
@@ -3902,7 +3927,7 @@ const server = createServer((req, res) => requestContext.run({ user: null }, asy
       return jsonResponse(res, 200, await markPublicEntriesForReview(decodeURIComponent(publicEntryReviewMatch[1]), await requestBody(req), collector));
     }
     if (req.method === "DELETE" && publicEntriesMatch) {
-      if (!collector.roles.includes(ADMIN_ROLE)) {
+      if (!collector.roles.includes(STUDY_LEAD_ROLE)) {
         const error = new Error("Field agents cannot delete entries. Mark an entry for admin review instead.");
         error.statusCode = 403;
         throw error;
@@ -3921,10 +3946,15 @@ const server = createServer((req, res) => requestContext.run({ user: null }, asy
     if (req.method === "POST" && publicOdkSubmissionMatch) {
       return jsonResponse(res, 200, await submitPublicOdkEntry(decodeURIComponent(publicOdkSubmissionMatch[1]), await requestBody(req), collector));
     }
+    if (req.method === "GET" && pathname === "/api/admin/projects") {
+      await requireRole(req, ADMIN_ROLE);
+      const projects = await addProjectOwnerNames(await store.listAdminProjectSummaries());
+      return jsonResponse(res, 200, { ok: true, projects });
+    }
     const formArchiveActionMatch = pathname.match(/^\/api\/forms\/([^/]+)\/(restore|permanent-delete)$/);
     const formWorkspaceMatch = pathname.match(/^\/api\/forms\/([^/]+)(?:\/|$)/);
     const formCollectionRoutes = new Set(["new", "save", "export", "inspect-xlsx", "import-xlsx", "deleted"]);
-    const admin = await requireRole(req, ADMIN_ROLE);
+    const admin = await requireRole(req, STUDY_LEAD_ROLE);
     if (req.method === "GET" && pathname === "/api/forms/deleted") {
       return jsonResponse(res, 200, await listDeletedFormsForUser(admin));
     }
@@ -4021,7 +4051,7 @@ const server = createServer((req, res) => requestContext.run({ user: null }, asy
     const checkpointsMatch = pathname.match(/^\/api\/forms\/([^/]+)\/checkpoints(?:\/([^/]+))?$/);
     if (checkpointsMatch) {
       const workspaceId = decodeURIComponent(checkpointsMatch[1]);
-      await requireRole(req, ADMIN_ROLE);
+      await requireRole(req, STUDY_LEAD_ROLE);
       if (req.method === "GET" && !checkpointsMatch[2]) {
         return jsonResponse(res, 200, { ok: true, checkpoints: await readRespondentCheckpoints(workspaceId) });
       }

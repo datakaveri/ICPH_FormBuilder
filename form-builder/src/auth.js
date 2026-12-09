@@ -3,6 +3,7 @@ import Keycloak from "keycloak-js";
 import { isOnline, onConnectivityChange } from "./connectivity.js";
 
 export const ADMIN_ROLE = "icph-admin";
+export const STUDY_LEAD_ROLE = "icph-study-lead";
 export const FIELD_AGENT_ROLE = "icph-field-agent";
 
 const TOKENS_KEY = "icph_auth_tokens";

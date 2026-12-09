@@ -4,11 +4,12 @@ ICPH Form Builder bootstrap for a local Keycloak (stdlib only, runs in python:3.
 
 Creates:
   realm   icph (login theme: icph)
-    - realm roles  icph-admin, icph-field-agent
+    - realm roles  icph-admin, icph-study-lead, icph-field-agent
                    (carried in the standard realm_access.roles claim)
     - client       icph-form-builder (public SPA, Authorization Code + PKCE,
                    offline_access scope for offline sign-in)
-    - users        admin, admin2, admin3 -> icph-admin
+    - users        admin, admin2, admin3 -> icph-study-lead
+                   dashboardadmin          -> icph-admin
                    fieldagent             -> icph-field-agent
 Safe to re-run (409 Conflict is treated as 'already exists').
 
@@ -27,16 +28,19 @@ DIRECTORY_CLIENT_SECRET = os.environ.get("KC_DIRECTORY_CLIENT_SECRET", "")
 LOGIN_THEME = os.environ.get("KC_LOGIN_THEME", "icph")  # keycloak/themes/icph
 # Browser-visible origins of the form builder, comma separated.
 APP_URLS = [u.strip().rstrip("/") for u in os.environ.get("APP_URLS", "http://localhost:5174").split(",") if u.strip()]
-ADMIN_ROLE, FIELD_AGENT_ROLE = "icph-admin", "icph-field-agent"
-ROLES = [(ADMIN_ROLE, "Builds, publishes and reviews forms"),
+ADMIN_ROLE, STUDY_LEAD_ROLE, FIELD_AGENT_ROLE = "icph-admin", "icph-study-lead", "icph-field-agent"
+ROLES = [(ADMIN_ROLE, "Views the cross-project study status dashboard"),
+         (STUDY_LEAD_ROLE, "Builds, publishes and reviews assigned study forms"),
          (FIELD_AGENT_ROLE, "Collects and reviews entries for published forms")]
 # (username, password, first name, last name, role)
 USERS = [(os.environ.get("APP_ADMIN_USERNAME", "admin"), os.environ.get("APP_ADMIN_PASSWORD", "password"),
-          "ICPH", "Admin", ADMIN_ROLE),
+          "ICPH", "Study Lead", STUDY_LEAD_ROLE),
          (os.environ.get("APP_ADMIN2_USERNAME", "admin2"), os.environ.get("APP_ADMIN2_PASSWORD", "password2"),
-          "ICPH", "Admin Two", ADMIN_ROLE),
+          "ICPH", "Study Lead Two", STUDY_LEAD_ROLE),
          (os.environ.get("APP_ADMIN3_USERNAME", "admin3"), os.environ.get("APP_ADMIN3_PASSWORD", "password3"),
-          "ICPH", "Admin Three", ADMIN_ROLE),
+          "ICPH", "Study Lead Three", STUDY_LEAD_ROLE),
+         (os.environ.get("APP_DASHBOARD_ADMIN_USERNAME", "dashboardadmin"), os.environ.get("APP_DASHBOARD_ADMIN_PASSWORD", "dashboardadmin"),
+          "ICPH", "Dashboard Admin", ADMIN_ROLE),
          (os.environ.get("APP_FIELD_AGENT_USERNAME", "fieldagent"), os.environ.get("APP_FIELD_AGENT_PASSWORD", "password"),
           "Field", "Agent", FIELD_AGENT_ROLE),
          (os.environ.get("APP_FIELD_AGENT2_USERNAME", "fieldagent2"), os.environ.get("APP_FIELD_AGENT2_PASSWORD", "password2"),
@@ -121,6 +125,17 @@ api("PUT", f"/realms/{REALM}", {
 
 # 2. roles (standard realm_access.roles claim, no custom mappers) ------------
 step(f"realm roles {', '.join(r[0] for r in ROLES)}")
+# Preserve existing role assignments while changing the old app-admin role's
+# name. Keycloak role mappings reference its ID, so existing users become
+# study leads when the role is renamed.
+existing_roles = {role["name"]: role for role in jget(f"/realms/{REALM}/roles")}
+if "icph-admin" in existing_roles and STUDY_LEAD_ROLE not in existing_roles:
+    legacy_role = existing_roles["icph-admin"]
+    api("PUT", f"/realms/{REALM}/roles-by-id/{legacy_role['id']}", {
+        **legacy_role,
+        "name": STUDY_LEAD_ROLE,
+        "description": "Builds, publishes and reviews assigned study forms",
+    })
 for name, description in ROLES:
     api("POST", f"/realms/{REALM}/roles", {"name": name, "description": description})
 

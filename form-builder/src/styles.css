@@ -211,7 +211,7 @@ button:disabled {
 
 .access-role-tabs {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -6222,4 +6222,53 @@ button.resource-row {
 
 @media (prefers-reduced-motion: reduce) {
   .notification-dot { animation: none; }
+}
+.central-admin-shell {
+  min-height: 100vh;
+  background: #f5f7fa;
+  color: #182230;
+}
+.central-admin-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 28px clamp(20px, 5vw, 72px);
+  background: #fff;
+  border-bottom: 1px solid #e3e8ef;
+}
+.central-admin-header .eyebrow {
+  color: #667085;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: .12em;
+}
+.central-admin-header h1 { margin: 7px 0 3px; font-size: clamp(25px, 3vw, 34px); }
+.central-admin-header p { margin: 0; color: #667085; }
+.central-admin-actions { display: flex; align-items: center; gap: 10px; color: #667085; font-size: 13px; }
+.central-admin-actions button { display: inline-flex; align-items: center; gap: 7px; }
+.central-admin-content { max-width: 1440px; margin: 0 auto; padding: 30px clamp(20px, 5vw, 72px) 64px; }
+.central-admin-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 0 0 28px; }
+.central-admin-metrics article { padding: 20px 22px; background: white; border: 1px solid #e3e8ef; border-radius: 12px; box-shadow: 0 2px 8px #18223008; }
+.central-admin-metrics article span { display: block; color: #667085; font-size: 13px; }
+.central-admin-metrics article strong { display: block; margin-top: 8px; font-size: 29px; line-height: 1; }
+.central-admin-projects { overflow: hidden; background: white; border: 1px solid #e3e8ef; border-radius: 12px; }
+.central-admin-section-heading { padding: 21px 23px 17px; border-bottom: 1px solid #edf0f4; }
+.central-admin-section-heading h2 { margin: 0 0 5px; font-size: 18px; }
+.central-admin-section-heading p { margin: 0; color: #667085; font-size: 13px; }
+.central-admin-table-wrap { overflow-x: auto; }
+.central-admin-table-wrap table { width: 100%; border-collapse: collapse; text-align: left; white-space: nowrap; }
+.central-admin-table-wrap th, .central-admin-table-wrap td { padding: 14px 18px; border-bottom: 1px solid #edf0f4; font-size: 13px; }
+.central-admin-table-wrap th { color: #667085; background: #fafbfc; font-size: 11px; font-weight: 750; letter-spacing: .04em; text-transform: uppercase; }
+.central-admin-table-wrap tr:last-child td { border-bottom: 0; }
+.central-admin-owner { max-width: 210px; overflow: hidden; color: #667085; text-overflow: ellipsis; }
+.central-admin-empty { margin: 0; padding: 36px 24px; color: #667085; text-align: center; }
+.project-status { display: inline-flex; padding: 4px 9px; border-radius: 99px; background: #eef2f6; color: #475467; font-size: 11px; font-weight: 700; }
+.project-status.status-published { background: #e7f5ec; color: #216e3a; }
+.project-status.status-in-progress, .project-status.status-mixed { background: #fff4d6; color: #8a5a00; }
+.project-status.status-not-started { background: #f1f3f5; color: #667085; }
+@media (max-width: 760px) {
+  .central-admin-header { align-items: flex-start; flex-direction: column; }
+  .central-admin-actions { flex-wrap: wrap; }
+  .central-admin-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

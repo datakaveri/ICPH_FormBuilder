@@ -36,6 +36,40 @@ export async function listFolders() {
   return folders.map((folder) => ({ ...folder, members: byFolder.get(folder.id) || [] }));
 }
 
+// Cross-project summary for the central admin dashboard. Keep this read-only
+// projection small: it exposes project metadata and lifecycle counts only.
+export async function listAdminProjectSummaries() {
+  const result = await query(
+    `SELECT d.id, d.name, d.owner_user_id, d.created_at, d.updated_at,
+            count(DISTINCT f.workspace_id)::int AS form_count,
+            count(DISTINCT f.workspace_id) FILTER (WHERE f.xml IS NOT NULL)::int AS published_form_count,
+            count(e.id)::int AS submission_count,
+            max(f.updated_at) AS last_form_update
+       FROM folders d
+       LEFT JOIN forms f ON f.folder_id = d.id AND f.deleted_at IS NULL
+       LEFT JOIN entries e ON e.workspace_id = f.workspace_id
+      GROUP BY d.id
+      ORDER BY d.updated_at DESC, lower(d.name)`
+  );
+  return result.rows.map((row) => {
+    const formCount = Number(row.form_count || 0);
+    const publishedFormCount = Number(row.published_form_count || 0);
+    return {
+      id: row.id,
+      name: row.name,
+      studyLeadId: row.owner_user_id || "",
+      createdAt: iso(row.created_at),
+      updatedAt: iso(row.last_form_update || row.updated_at),
+      formCount,
+      publishedFormCount,
+      submissionCount: Number(row.submission_count || 0),
+      status: formCount === 0 ? "Not started"
+        : publishedFormCount === 0 ? "In progress"
+          : publishedFormCount === formCount ? "Published" : "Mixed"
+    };
+  });
+}
+
 export async function insertFolder(id, name, ownerUserId) {
   const result = await query(
     "INSERT INTO folders (id, name, project_code, owner_user_id) VALUES ($1, $2, $1, $3) RETURNING *",

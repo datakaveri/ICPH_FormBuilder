@@ -10,6 +10,16 @@ with `docker compose run --rm keycloak-setup`. For any other Keycloak, make
 them by hand in the `icph` realm. Check that the realm picker at the top left
 of the admin console shows `icph`, not `master`.
 
+## Role split for the study dashboard
+
+The local setup renames the existing `icph-admin` role to
+`icph-study-lead`. Keycloak keeps the existing user-to-role assignments when
+the role is renamed, so those users retain their form-management access. The
+setup then creates a new `icph-admin` role and a `dashboardadmin` sample user;
+that role can read the cross-project overview only. In another Keycloak,
+rename the old role, create both roles, and assign the new `icph-admin` role
+to the people who should see the overview.
+
 ## Required before deploying the new app version
 
 ### 1. Offer the `offline_access` scope on the client

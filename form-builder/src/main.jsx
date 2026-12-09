@@ -54,7 +54,7 @@ import {
   X
 } from "lucide-react";
 import "./styles.css";
-import { ADMIN_ROLE, FIELD_AGENT_ROLE, authHeaders, authSession, configureAuth, confirmSessionEnded, initAuth, login, logout, reconfirmSession } from "./auth.js";
+import { ADMIN_ROLE, STUDY_LEAD_ROLE, FIELD_AGENT_ROLE, authHeaders, authSession, configureAuth, confirmSessionEnded, initAuth, login, logout, reconfirmSession } from "./auth.js";
 import { configureConnectivity, isOnline, onConnectivityChange, reportNetworkFailure, reportNetworkSuccess } from "./connectivity.js";
 import cdpgLogo from "./assets/cdpg-logo.png";
 import icphLogo from "./assets/icph-logo.png";
@@ -4315,17 +4315,66 @@ function AdminApp() {
     return <div className="access-shell"><main className="access-card"><p>Loading...</p></main></div>;
   }
 
-  if (!session.authenticated || !session.roles.includes(ADMIN_ROLE)) {
+  if (session.authenticated && session.roles.includes(ADMIN_ROLE)) {
+    return <CentralAdminDashboard session={session} onLogout={() => logout("/")} />;
+  }
+
+  if (!session.authenticated || !session.roles.includes(STUDY_LEAD_ROLE)) {
     return <AccessLanding message={authMessage} session={session} />;
   }
 
   return <DashboardApp session={session} onLogout={() => logout("/")} />;
 }
 
+function CentralAdminDashboard({ session, onLogout }) {
+  const [projects, setProjects] = useState([]);
+  const [status, setStatus] = useState({ kind: "busy", message: "Loading projects…" });
+  const refresh = async () => {
+    setStatus({ kind: "busy", message: "Loading projects…" });
+    try {
+      const data = await requestJson("/api/admin/projects");
+      setProjects(data.projects || []);
+      setStatus({ kind: "ok", message: "Project overview is up to date." });
+    } catch (error) {
+      setStatus({ kind: "error", message: error.message || "Could not load projects." });
+    }
+  };
+  useEffect(() => { void refresh(); }, []);
+  const totalForms = projects.reduce((sum, project) => sum + project.formCount, 0);
+  const totalSubmissions = projects.reduce((sum, project) => sum + project.submissionCount, 0);
+  const publishedProjects = projects.filter((project) => project.publishedFormCount > 0).length;
+
+  return (
+    <div className="central-admin-shell">
+      <header className="central-admin-header">
+        <div><span className="eyebrow">ICPH · ADMIN</span><h1>Study overview</h1><p>Projects across all study leads</p></div>
+        <div className="central-admin-actions"><span>Signed in as {session.username}</span><button className="secondary small" onClick={() => void refresh()} disabled={status.kind === "busy"}><RefreshCw size={15} /> Refresh</button><button className="secondary small" onClick={onLogout}>Sign out</button></div>
+      </header>
+      <main className="central-admin-content">
+        {status.kind === "error" ? <div className="status-line error"><AlertCircle size={16} /><span>{status.message}</span></div> : null}
+        <section className="central-admin-metrics" aria-label="Project totals">
+          <article><span>Projects</span><strong>{projects.length}</strong></article>
+          <article><span>Published projects</span><strong>{publishedProjects}</strong></article>
+          <article><span>Forms</span><strong>{totalForms}</strong></article>
+          <article><span>Submissions</span><strong>{totalSubmissions}</strong></article>
+        </section>
+        <section className="central-admin-projects">
+          <div className="central-admin-section-heading"><div><h2>All projects</h2><p>Current form and submission totals for each study lead project.</p></div></div>
+          {status.kind === "busy" && !projects.length ? <p className="central-admin-empty">Loading projects…</p> : projects.length ? (
+            <div className="central-admin-table-wrap"><table><thead><tr><th>Project</th><th>Study lead</th><th>Status</th><th>Forms</th><th>Published</th><th>Submissions</th><th>Last updated</th></tr></thead>
+              <tbody>{projects.map((project) => <tr key={project.id}><td><strong>{project.name}</strong></td><td className="central-admin-owner">{project.studyLead || project.studyLeadId || "—"}</td><td><span className={`project-status status-${project.status.toLowerCase().replaceAll(" ", "-")}`}>{project.status}</span></td><td>{project.formCount}</td><td>{project.publishedFormCount}</td><td>{project.submissionCount}</td><td>{project.updatedAt ? new Date(project.updatedAt).toLocaleDateString() : "—"}</td></tr>)}</tbody>
+            </table></div>
+          ) : status.kind !== "busy" ? <p className="central-admin-empty">No projects have been created yet.</p> : null}
+        </section>
+      </main>
+    </div>
+  );
+}
+
 function AccessLanding({ message = "", session }) {
   const [activeRole, setActiveRole] = useState("");
   const [status, setStatus] = useState({ kind: message ? "error" : "idle", message });
-  const signedInWithoutAdmin = session.authenticated && !session.roles.includes(ADMIN_ROLE);
+  const signedInWithoutSelectedRole = session.authenticated && !session.roles.includes(activeRole === "admin-dashboard" ? ADMIN_ROLE : STUDY_LEAD_ROLE);
 
   function selectRole(role) {
     setActiveRole((current) => (current === role ? "" : role));
@@ -4354,13 +4403,16 @@ function AccessLanding({ message = "", session }) {
 
         <div className="access-role-tabs" aria-label="Choose access type">
           <button
-            className={`access-role-button ${activeRole === "admin" ? "active" : ""}`}
-            aria-expanded={activeRole === "admin"}
+            className={`access-role-button ${activeRole === "study-lead" ? "active" : ""}`}
+            aria-expanded={activeRole === "study-lead"}
             type="button"
-            onClick={() => selectRole("admin")}
+            onClick={() => selectRole("study-lead")}
           >
-            <span>Admin</span>
+            <span>Study Lead</span>
             <ChevronDown size={18} />
+          </button>
+          <button className={`access-role-button ${activeRole === "admin-dashboard" ? "active" : ""}`} aria-expanded={activeRole === "admin-dashboard"} type="button" onClick={() => selectRole("admin-dashboard")}>
+            <span>Admin Dashboard</span><ChevronDown size={18} />
           </button>
           <button
             className={`access-role-button ${activeRole === "field-agent" ? "active" : ""}`}
@@ -4374,15 +4426,15 @@ function AccessLanding({ message = "", session }) {
         </div>
 
         <div className="access-collapse-area">
-          {activeRole === "admin" ? (
+          {activeRole === "study-lead" ? (
             <div className="access-panel access-panel-open">
               <div>
-                <h2>Admin</h2>
+                <h2>Study Lead</h2>
                 <p>Build, publish, review terminology, and generate FHIR bundles.</p>
               </div>
-              {signedInWithoutAdmin ? (
+              {signedInWithoutSelectedRole ? (
                 <>
-                  <p>Signed in as {session.username}, which does not have admin access.</p>
+                  <p>Signed in as {session.username}, which does not have study lead access.</p>
                   <button className="secondary" type="button" onClick={() => logout("/")}>
                     <X size={16} /> Sign out
                   </button>
@@ -4394,6 +4446,8 @@ function AccessLanding({ message = "", session }) {
               )}
             </div>
           ) : null}
+
+          {activeRole === "admin-dashboard" ? <div className="access-panel access-panel-open"><div><h2>Admin Dashboard</h2><p>View project status and activity across all study leads.</p></div>{signedInWithoutSelectedRole ? <><p>Signed in as {session.username}, which does not have admin dashboard access.</p><button className="secondary" type="button" onClick={() => logout("/")}><X size={16} /> Sign out</button></> : <button className="primary" disabled={status.kind === "busy"} type="button" onClick={() => signIn("/")}><Check size={16} /> Sign in</button>}</div> : null}
 
           {activeRole === "field-agent" ? (
             <div className="access-panel access-panel-open">
@@ -4438,7 +4492,7 @@ function ProfileGate() {
 }
 
 function ProfilePage({ session }) {
-  const isAdmin = session.roles.includes(ADMIN_ROLE);
+  const isAdmin = session.roles.includes(STUDY_LEAD_ROLE);
   const unreadNotificationCount = useUnreadNotificationCount();
   const [profile, setProfile] = useState({ username: session.username, displayName: session.username });
   const [deletedForms, setDeletedForms] = useState([]);
@@ -4870,7 +4924,7 @@ function FieldAgentGate({ children }) {
     return <div className="access-shell"><main className="access-card"><p>Loading...</p></main></div>;
   }
 
-  if (session.authenticated && [FIELD_AGENT_ROLE, ADMIN_ROLE].some((role) => session.roles.includes(role))) {
+  if (session.authenticated && [FIELD_AGENT_ROLE, STUDY_LEAD_ROLE].some((role) => session.roles.includes(role))) {
     return children({ session, onLogout: () => logout("/"), onSessionExpired: expireSession });
   }
 
