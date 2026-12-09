@@ -8,6 +8,10 @@ This repository contains one user-facing web app and one lean mapper backend:
   preprocessing and FHIR bundle generation.
 - `ODK/`: lightweight XLSForm conversion tooling used by the app.
 
+## Walkthrough
+
+[Watch the ICPH Forms walkthrough](./ICPH_Forms_Walkthrough.mp4) (MP4, 25 MB).
+
 ## Quick Start With Docker
 
 Docker is the recommended way to run the ICPH app on a new machine. The image
