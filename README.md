@@ -10,7 +10,9 @@ This repository contains one user-facing web app and one lean mapper backend:
 
 ## Walkthrough
 
-[Watch the ICPH Forms walkthrough](./ICPH_Forms_Walkthrough.mp4) (MP4, 25 MB).
+![Animated ICPH Forms walkthrough](./ICPH_Forms_Walkthrough.gif)
+
+[Download the full-resolution MP4](./ICPH_Forms_Walkthrough.mp4) (25 MB).
 
 ## Quick Start With Docker
 
