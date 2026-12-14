@@ -90,15 +90,17 @@ The local Keycloak setup creates these sample app accounts:
 
 | Username | Password | Role |
 |---|---|---|
-| `admin` | `password` | Study Lead |
+| `studylead` | `password` | Study Lead |
 | `dashboardadmin` | `dashboardadmin` | Admin Dashboard |
 | `fieldagent` | `password` | Field Agent |
 
 The existing `icph-admin` Keycloak role is renamed to `icph-study-lead` so
 existing form-management users keep their access. A new `icph-admin` role is
-created for the cross-project dashboard. If you already have the Keycloak
-Docker volume from an earlier install, apply this one-time role update before
-starting the app:
+created for the cross-project dashboard. Existing sample accounts named
+`admin`, `admin2`, and `admin3` are renamed to `studylead`, `studylead2`, and
+`studylead3` in place, preserving their passwords and role assignments. If you
+already have the Keycloak Docker volume from an earlier install, apply the
+updates before starting the app:
 
 ```bash
 docker compose run --rm keycloak-setup
@@ -345,20 +347,21 @@ http://localhost:5174
 
 ### Sign-in
 
-Admins and field agents sign in through Keycloak. Nothing can be filled in or
+Study leads and field agents sign in through Keycloak. Nothing can be filled in or
 submitted without a sign-in: collecting a response by form code is part of the
 field agent screens. Each entry records the Keycloak user ID (`sub`) of whoever
 submitted it, in `entries.user_id`.
 
 `docker compose up` starts a local Keycloak on `http://localhost:8080` and runs
 `keycloak/setup.py`, which creates the `icph` realm, the `icph-form-builder`
-client, the roles `icph-admin` and `icph-field-agent`, and two users:
+client, and the roles `icph-study-lead`, `icph-admin` (dashboard), and
+`icph-field-agent`:
 
 | User | Password | Role |
 |---|---|---|
-| `admin` | `password` | `icph-admin` |
-| `admin2` | `password2` | `icph-admin` |
-| `admin3` | `password3` | `icph-admin` |
+| `studylead` | `password` | `icph-study-lead` |
+| `studylead2` | `password2` | `icph-study-lead` |
+| `studylead3` | `password3` | `icph-study-lead` |
 | `fieldagent` | `password` | `icph-field-agent` |
 
 The login page uses the `icph` theme in `keycloak/themes/icph/login/`
@@ -366,20 +369,20 @@ The login page uses the `icph` theme in `keycloak/themes/icph/login/`
 mounted into the Keycloak container, so edits show on the next page reload.
 
 Each person signs in with their own Keycloak account. The local setup seeds
-three admins and one field agent; add additional accounts in the Keycloak console at
+three study leads and one field agent; add additional accounts in the Keycloak console at
 `http://localhost:8080`, select the `icph` realm, create a user, set a
-non-temporary password, and assign `icph-admin` or `icph-field-agent`.
+non-temporary password, and assign `icph-study-lead` or `icph-field-agent`.
 
 Forms in a project share one collaborative workspace. The project owner can use
-**Add people** to find an account by username and share that project. Admins who
+**Add people** to find an account by username and share that project. Study leads who
 are shared in can build and manage everything in the project; field agents who
 are shared in can collect from and review only its published forms. On a
 published form, **Field agent access** grants access to that form individually.
 Project sharing assigns the account's Keycloak role automatically. Forms outside a project
 belong only to the account that created them. Entries are visible to members of
 the form's workspace, while the recorded submitter remains available for audit.
-Field agents cannot delete entries; they can flag entries for admin review, and
-admins can clear the review request after handling it.
+Field agents cannot delete entries; they can flag entries for Study Lead review,
+and study leads can clear the review request after handling it.
 
 For a deployed Keycloak, `keycloak/Dockerfile` builds a production-mode image
 with the theme copied in (`docker build -t <image> keycloak`). It needs a

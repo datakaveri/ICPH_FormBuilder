@@ -3625,7 +3625,7 @@ const ENTITY_SOURCE_LEGEND = [
   { key: "hint", label: "Question hint", emoji: "💡" },
   { key: "guidance_hint", label: "Guidance hint", emoji: "🧭" },
   { key: "option", label: "Option/choice", emoji: "☑️" },
-  { key: "manual", label: "Added by admin", emoji: "✍️" },
+  { key: "manual", label: "Added by Study Lead", emoji: "✍️" },
   { key: "unknown", label: "Source not recorded", emoji: "•" }
 ];
 
@@ -4328,12 +4328,17 @@ function AdminApp() {
 
 function CentralAdminDashboard({ session, onLogout }) {
   const [projects, setProjects] = useState([]);
+  const [studyLeads, setStudyLeads] = useState([]);
+  const [studyLeadDirectoryAvailable, setStudyLeadDirectoryAvailable] = useState(true);
+  const [distributionMetric, setDistributionMetric] = useState("projects");
   const [status, setStatus] = useState({ kind: "busy", message: "Loading projects…" });
   const refresh = async () => {
     setStatus({ kind: "busy", message: "Loading projects…" });
     try {
       const data = await requestJson("/api/admin/projects");
       setProjects(data.projects || []);
+      setStudyLeads(data.studyLeads || []);
+      setStudyLeadDirectoryAvailable(data.studyLeadDirectoryAvailable !== false);
       setStatus({ kind: "ok", message: "Project overview is up to date." });
     } catch (error) {
       setStatus({ kind: "error", message: error.message || "Could not load projects." });
@@ -4346,27 +4351,122 @@ function CentralAdminDashboard({ session, onLogout }) {
 
   return (
     <div className="central-admin-shell">
-      <header className="central-admin-header">
-        <div><span className="eyebrow">ICPH · ADMIN</span><h1>Study overview</h1><p>Projects across all study leads</p></div>
-        <div className="central-admin-actions"><span>Signed in as {session.username}</span><button className="secondary small" onClick={() => void refresh()} disabled={status.kind === "busy"}><RefreshCw size={15} /> Refresh</button><button className="secondary small" onClick={onLogout}>Sign out</button></div>
+      <header className="central-admin-topbar">
+        <a className="central-admin-brand" href="#admin-overview" aria-label="ICPH dashboard home"><BrandLogos /></a>
+        <div className="central-admin-topbar-actions">
+          <span className="central-admin-user"><span className="central-admin-avatar" aria-hidden="true">{String(session.username || "A").slice(0, 1).toUpperCase()}</span><span>{session.username}</span></span>
+          <button className="secondary small" onClick={() => void refresh()} disabled={status.kind === "busy"}><RefreshCw size={15} /> Refresh</button>
+          <button className="secondary small" onClick={onLogout}><X size={15} /> Sign out</button>
+        </div>
       </header>
-      <main className="central-admin-content">
-        {status.kind === "error" ? <div className="status-line error"><AlertCircle size={16} /><span>{status.message}</span></div> : null}
-        <section className="central-admin-metrics" aria-label="Project totals">
-          <article><span>Projects</span><strong>{projects.length}</strong></article>
-          <article><span>Published projects</span><strong>{publishedProjects}</strong></article>
-          <article><span>Forms</span><strong>{totalForms}</strong></article>
-          <article><span>Submissions</span><strong>{totalSubmissions}</strong></article>
-        </section>
-        <section className="central-admin-projects">
-          <div className="central-admin-section-heading"><div><h2>All projects</h2><p>Current form and submission totals for each study lead project.</p></div></div>
-          {status.kind === "busy" && !projects.length ? <p className="central-admin-empty">Loading projects…</p> : projects.length ? (
-            <div className="central-admin-table-wrap"><table><thead><tr><th>Project</th><th>Study lead</th><th>Status</th><th>Forms</th><th>Published</th><th>Submissions</th><th>Last updated</th></tr></thead>
-              <tbody>{projects.map((project) => <tr key={project.id}><td><strong>{project.name}</strong></td><td className="central-admin-owner">{project.studyLead || project.studyLeadId || "—"}</td><td><span className={`project-status status-${project.status.toLowerCase().replaceAll(" ", "-")}`}>{project.status}</span></td><td>{project.formCount}</td><td>{project.publishedFormCount}</td><td>{project.submissionCount}</td><td>{project.updatedAt ? new Date(project.updatedAt).toLocaleDateString() : "—"}</td></tr>)}</tbody>
-            </table></div>
-          ) : status.kind !== "busy" ? <p className="central-admin-empty">No projects have been created yet.</p> : null}
-        </section>
-      </main>
+      <div className="central-admin-frame">
+        <aside className="central-admin-sidebar" aria-label="Dashboard sections">
+          <div className="central-admin-sidebar-label">Workspace</div>
+          <nav>
+            <a className="active" href="#admin-overview"><Home size={17} /> Overview</a>
+            <a href="#study-lead-breakdown"><Users size={17} /> Study Leads</a>
+            <a href="#all-projects"><FolderOpen size={17} /> Projects</a>
+          </nav>
+          <div className="central-admin-sidebar-footer"><span className="central-admin-sidebar-dot" /> Admin Dashboard</div>
+        </aside>
+        <main className="central-admin-content" id="admin-overview">
+          <div className="central-admin-breadcrumb"><span>Home</span><ChevronRight size={14} /><strong>Dashboard</strong></div>
+          <div className="central-admin-page-heading">
+            <div><span className="eyebrow">ICPH · ADMIN</span><h1>Study overview</h1><p>Projects and activity across all study leads.</p></div>
+          </div>
+          {status.kind === "error" ? <div className="status-line error"><AlertCircle size={16} /><span>{status.message}</span></div> : null}
+          <section className="central-admin-metrics" aria-label="Study overview totals">
+            <article><span className="central-admin-metric-icon"><FolderOpen size={17} /></span><span>Projects</span><strong>{projects.length}</strong></article>
+            <article><span className="central-admin-metric-icon"><CheckCircle2 size={17} /></span><span>Published projects</span><strong>{publishedProjects}</strong></article>
+            <article><span className="central-admin-metric-icon"><ClipboardList size={17} /></span><span>Forms</span><strong>{totalForms}</strong></article>
+            <article><span className="central-admin-metric-icon"><BarChart3 size={17} /></span><span>Submissions</span><strong>{totalSubmissions}</strong></article>
+            <article title={studyLeadDirectoryAvailable ? "Enabled Keycloak accounts with the Study Lead role" : "Connect the Keycloak user directory to count all Study Lead accounts"}>
+              <span className="central-admin-metric-icon"><Users size={17} /></span><span>Study Leads</span><strong>{studyLeadDirectoryAvailable ? studyLeads.length : "—"}</strong>
+              {!studyLeadDirectoryAvailable ? <small>Directory unavailable</small> : null}
+            </article>
+          </section>
+          <section className="central-admin-breakdown" id="study-lead-breakdown" aria-labelledby="study-lead-breakdown-title">
+            <div className="central-admin-section-heading central-admin-breakdown-heading">
+              <div><h2 id="study-lead-breakdown-title">Study lead breakdown</h2><p>Projects and forms assigned to each study lead.</p></div>
+              <div className="central-admin-toggle" role="group" aria-label="Study lead chart metric">
+                <button type="button" className={distributionMetric === "projects" ? "active" : ""} aria-pressed={distributionMetric === "projects"} onClick={() => setDistributionMetric("projects")}>Projects</button>
+                <button type="button" className={distributionMetric === "forms" ? "active" : ""} aria-pressed={distributionMetric === "forms"} onClick={() => setDistributionMetric("forms")}>Forms</button>
+              </div>
+            </div>
+            <StudyLeadDistribution projects={projects} studyLeads={studyLeads} metric={distributionMetric} />
+            {!studyLeadDirectoryAvailable ? <p className="central-admin-directory-note">The chart includes project owners found in the project data. Configure the Keycloak directory connection to include study leads who have no projects.</p> : null}
+          </section>
+          <section className="central-admin-projects" id="all-projects">
+            <div className="central-admin-section-heading"><div><h2>All projects</h2><p>Current form and submission totals for each study lead project.</p></div></div>
+            {status.kind === "busy" && !projects.length ? <p className="central-admin-empty">Loading projects…</p> : projects.length ? (
+              <div className="central-admin-table-wrap"><table><thead><tr><th>Project</th><th>Study lead</th><th>Status</th><th>Forms</th><th>Published</th><th>Submissions</th><th>Last updated</th></tr></thead>
+                <tbody>{projects.map((project) => <tr key={project.id}><td><strong>{project.name}</strong></td><td className="central-admin-owner">{project.studyLead || project.studyLeadId || "—"}</td><td><span className={`project-status status-${project.status.toLowerCase().replaceAll(" ", "-")}`}>{project.status}</span></td><td>{project.formCount}</td><td>{project.publishedFormCount}</td><td>{project.submissionCount}</td><td>{project.updatedAt ? new Date(project.updatedAt).toLocaleDateString() : "—"}</td></tr>)}</tbody>
+              </table></div>
+            ) : status.kind !== "busy" ? <p className="central-admin-empty">No projects have been created yet.</p> : null}
+          </section>
+        </main>
+      </div>
+    </div>
+  );
+}
+
+function StudyLeadDistribution({ projects, studyLeads, metric }) {
+  const measure = metric === "forms" ? "forms" : "projects";
+  const counts = new Map(studyLeads.map((lead) => [lead.id, { ...lead, value: 0 }]));
+  for (const project of projects) {
+    const ownerId = project.studyLeadId || "unassigned";
+    if (!counts.has(ownerId)) {
+      counts.set(ownerId, {
+        id: ownerId,
+        name: project.studyLead || (ownerId === "unassigned" ? "Unassigned" : ownerId),
+        username: "",
+        value: 0
+      });
+    }
+    counts.get(ownerId).value += measure === "forms" ? Number(project.formCount || 0) : 1;
+  }
+  const items = [...counts.values()].sort((a, b) => a.name.localeCompare(b.name));
+  const total = items.reduce((sum, item) => sum + item.value, 0);
+  const center = 130;
+  const radius = 108;
+  let angle = -Math.PI / 2;
+  const palette = ["#2675df", "#429b7f", "#d88a31", "#7c61b5", "#d65b63", "#5b7a93"];
+  const slices = items.map((item, index) => ({ ...item, index, color: palette[index % palette.length] })).filter((item) => item.value > 0).map((item) => {
+    const span = item.value / total * Math.PI * 2;
+    const start = angle;
+    angle += span;
+    const end = angle;
+    const startPoint = { x: center + radius * Math.cos(start), y: center + radius * Math.sin(start) };
+    const endPoint = { x: center + radius * Math.cos(end), y: center + radius * Math.sin(end) };
+    const path = span > Math.PI * 1.999
+      ? ""
+      : `M ${center} ${center} L ${startPoint.x} ${startPoint.y} A ${radius} ${radius} 0 ${span > Math.PI ? 1 : 0} 1 ${endPoint.x} ${endPoint.y} Z`;
+    return { ...item, path };
+  });
+
+  return (
+    <div className="central-admin-chart-layout">
+      <div className="central-admin-pie-wrap">
+        {total ? (
+          <svg className="central-admin-pie" viewBox="0 0 260 260" role="img" aria-label={`${total} total ${measure} across study leads`}>
+            {slices.map((slice) => (
+              slice.path ? <path key={slice.id} d={slice.path} fill={slice.color} stroke="white" strokeWidth="2" aria-label={`${slice.name}: ${slice.value} ${measure}`}><title>{slice.name}: {slice.value} {measure}</title></path>
+                : <circle key={slice.id} cx={center} cy={center} r={radius} fill={slice.color} aria-label={`${slice.name}: ${slice.value} ${measure}`}><title>{slice.name}: {slice.value} {measure}</title></circle>
+            ))}
+          </svg>
+        ) : (
+          <div className="central-admin-pie-empty">No {measure} yet</div>
+        )}
+      </div>
+      <ul className="central-admin-chart-legend" aria-label={`${measure} by study lead`}>
+        {items.length ? items.map((item, index) => (
+          <li key={item.id}>
+            <span className="central-admin-legend-swatch" style={{ backgroundColor: palette[index % palette.length] }} aria-hidden="true" />
+            <span className="central-admin-legend-name" title={item.name}>{item.name}</span>
+            <strong>{item.value}</strong>
+          </li>
+        )) : <li className="central-admin-legend-empty">No study leads found.</li>}
+      </ul>
     </div>
   );
 }
@@ -4492,7 +4592,7 @@ function ProfileGate() {
 }
 
 function ProfilePage({ session }) {
-  const isAdmin = session.roles.includes(STUDY_LEAD_ROLE);
+  const isStudyLead = session.roles.includes(STUDY_LEAD_ROLE);
   const unreadNotificationCount = useUnreadNotificationCount();
   const [profile, setProfile] = useState({ username: session.username, displayName: session.username });
   const [deletedForms, setDeletedForms] = useState([]);
@@ -4528,7 +4628,7 @@ function ProfilePage({ session }) {
       const data = await requestJson("/api/notifications");
       const ownerId = currentOfflineOwnerId();
       let records = await readEncryptedOfflineRecords("submissionQueue").catch(() => []);
-      if (!isAdmin && ownerId) {
+      if (!isStudyLead && ownerId) {
         const permanentEvents = (data.notifications || []).filter((item) => item.eventType === "form_permanently_deleted" || item.eventType === "sync_discarded");
         for (const item of permanentEvents) {
           const code = normalizeAccessCodeInput(item.details?.accessCode || item.details?.code);
@@ -4557,7 +4657,7 @@ function ProfilePage({ session }) {
       const enrichedRemote = await Promise.all(remote.map(async (item) => {
         const code = normalizeAccessCodeInput(item.details?.accessCode || item.details?.code);
         const workspaceId = String(item.details?.formWorkspaceId || "");
-        const exportable = !isAdmin && code && workspaceId && ["form_permanently_deleted", "sync_discarded"].includes(item.eventType);
+        const exportable = !isStudyLead && code && workspaceId && ["form_permanently_deleted", "sync_discarded"].includes(item.eventType);
         if (!exportable) return item;
         const key = `${code}:${workspaceId}`;
         const localRows = await collectLocalDeletedFormData({ accessCode: code, workspaceId, ownerId });
@@ -4645,7 +4745,7 @@ function ProfilePage({ session }) {
   }
 
   async function refreshDeletedForms() {
-    if (!isAdmin) return;
+    if (!isStudyLead) return;
     const data = await requestJson("/api/forms/deleted");
     setDeletedForms(data.forms || []);
   }
@@ -4654,7 +4754,7 @@ function ProfilePage({ session }) {
     let cancelled = false;
     Promise.all([
       requestJson("/api/profile"),
-      isAdmin ? requestJson("/api/forms/deleted") : Promise.resolve({ forms: [] })
+      isStudyLead ? requestJson("/api/forms/deleted") : Promise.resolve({ forms: [] })
     ]).then(([me, archived]) => {
       if (cancelled) return;
       setProfile({ username: me.username || session.username, displayName: me.displayName || me.username || session.username });
@@ -4664,7 +4764,7 @@ function ProfilePage({ session }) {
       if (!cancelled) setStatus({ kind: "error", message: error.message || String(error) });
     });
     return () => { cancelled = true; };
-  }, [isAdmin, session.username]);
+  }, [isStudyLead, session.username]);
 
   useEffect(() => {
     refreshNotifications();
@@ -4716,23 +4816,23 @@ function ProfilePage({ session }) {
     <div className="app-shell">
       <header className="topbar home-topbar">
         <div className="topbar-actions">
-          <button className="secondary" type="button" onClick={() => window.location.assign(isAdmin ? "/" : "/field-agent")}>
+          <button className="secondary" type="button" onClick={() => window.location.assign(isStudyLead ? "/" : "/field-agent")}>
             <ChevronLeft size={16} /> Back
           </button>
-          <button className="secondary topbar-logout" type="button" onClick={() => logout(isAdmin ? "/" : "/field-agent")}>
+          <button className="secondary topbar-logout" type="button" onClick={() => logout(isStudyLead ? "/" : "/field-agent")}>
             <X size={14} /> Logout
           </button>
         </div>
         <div className="topbar-title">
           <h1>My Profile</h1>
-          <p>{isAdmin ? "Admin profile, activity, and deleted forms" : "Field agent profile and activity"}</p>
+          <p>{isStudyLead ? "Study Lead profile, activity, and deleted forms" : "Field Agent profile and activity"}</p>
         </div>
         <div className="topbar-brand"><BrandLogos /></div>
       </header>
       <main className="profile-layout">
         <nav className="profile-tabs" aria-label="Profile sections">
           <button className={activeTab === "personal" ? "active" : ""} type="button" onClick={() => setActiveTab("personal")}>Personal details</button>
-          {isAdmin ? <button className={activeTab === "deleted" ? "active" : ""} type="button" onClick={() => setActiveTab("deleted")}>Deleted forms</button> : null}
+          {isStudyLead ? <button className={activeTab === "deleted" ? "active" : ""} type="button" onClick={() => setActiveTab("deleted")}>Deleted forms</button> : null}
           <button className={activeTab === "notifications" ? "active" : ""} type="button" onClick={() => setActiveTab("notifications")}>
             Activity <NotificationDot count={unreadNotificationCount} className="tab-notification-dot" />
           </button>
@@ -4760,7 +4860,7 @@ function ProfilePage({ session }) {
             </button>
           </form>
         </section> : null}
-        {isAdmin && activeTab === "deleted" ? (
+        {isStudyLead && activeTab === "deleted" ? (
           <section className="panel profile-archive-panel">
             <div className="section-head">
               <div><h2>Deleted forms</h2><p>Deleted forms stay here so field agents can finish syncing offline work.</p></div>
@@ -4800,7 +4900,7 @@ function ProfilePage({ session }) {
                   </div>
                   <p>{Number(item.itemCount) > 1 ? `${item.itemCount} updates · ` : ""}{item.message}</p>
                   <time dateTime={new Date(item.createdAt || Date.now()).toISOString()}>{new Date(item.createdAt || Date.now()).toLocaleString()}</time>
-                  {!isAdmin && ["form_permanently_deleted", "sync_discarded"].includes(item.eventType) && item.details?.accessCode ? (
+                  {!isStudyLead && ["form_permanently_deleted", "sync_discarded"].includes(item.eventType) && item.details?.accessCode ? (
                     <div className="deleted-form-export-actions">
                       {item.localDataConfirmedDeleted ? (
                         <p className="muted">Export confirmed; this form’s local data has been deleted from this device.</p>
@@ -5073,7 +5173,7 @@ function FieldAgentPortal({ session, onLogout, onSessionExpired }) {
         && normalizeAccessCodeInput(item.respondentAccessCode) === code)));
       await refreshSavedForms();
       notifyCollectionChanged();
-      setStatus({ kind: "ok", message: `Local data for ${formItem.title || code} was removed from this device. Synced server data remains available to admins.` });
+      setStatus({ kind: "ok", message: `Local data for ${formItem.title || code} was removed from this device. Synced server data remains available to Study Leads.` });
     } catch (error) {
       setStatus({ kind: "error", message: `Could not remove local form data: ${error.message || String(error)}` });
     }
@@ -5375,7 +5475,7 @@ function FieldAgentPortal({ session, onLogout, onSessionExpired }) {
     const ids = (Array.isArray(entryIds) ? entryIds : [entryIds]).filter(Boolean);
     const code = normalizeAccessCodeInput(selectedForm?.respondentAccessCode);
     if (!ids.length || !code) return;
-    setStatus({ kind: "busy", message: `Marking ${ids.length} entr${ids.length === 1 ? "y" : "ies"} for admin review...` });
+    setStatus({ kind: "busy", message: `Marking ${ids.length} entr${ids.length === 1 ? "y" : "ies"} for Study Lead review...` });
     try {
       const result = await saveOfflineFirst(`/api/public/forms/${encodeURIComponent(code)}/entries/review`, { entryIds: ids, sourceWorkspaceId: selectedForm.workspaceId || "" }, { method: "PUT" });
       setSelectedEntryIds([]);
@@ -5384,7 +5484,7 @@ function FieldAgentPortal({ session, onLogout, onSessionExpired }) {
       if (!result.queued) await loadPublishedForms();
       setStatus(result.queued
         ? { kind: "ok", message: `Review request saved on this device for ${ids.length} entr${ids.length === 1 ? "y" : "ies"}. It will sync when the connection is available.` }
-        : { kind: "ok", message: `Marked ${ids.length} entr${ids.length === 1 ? "y" : "ies"} for admin review.` });
+        : { kind: "ok", message: `Marked ${ids.length} entr${ids.length === 1 ? "y" : "ies"} for Study Lead review.` });
     } catch (error) {
       setStatus({ kind: "error", message: error.message || String(error) });
     }
@@ -5394,7 +5494,7 @@ function FieldAgentPortal({ session, onLogout, onSessionExpired }) {
     const primaryIdentifierValue = String(checkpoint?.primaryIdentifierValue || "").trim();
     const code = normalizeAccessCodeInput(selectedForm?.respondentAccessCode);
     if (!primaryIdentifierValue || !code || checkpoint?.reviewRequestedAt) return;
-    setStatus({ kind: "busy", message: `Requesting admin review for ${primaryIdentifierValue}...` });
+    setStatus({ kind: "busy", message: `Requesting Study Lead review for ${primaryIdentifierValue}...` });
     try {
       const result = await saveOfflineFirst(`/api/public/forms/${encodeURIComponent(code)}/checkpoint/review`, { primaryIdentifierValue, sourceWorkspaceId: selectedForm.workspaceId || "" }, { method: "PUT" });
       setPendingSyncCount(result.pendingCount);
@@ -5403,7 +5503,7 @@ function FieldAgentPortal({ session, onLogout, onSessionExpired }) {
         ? { kind: "error", message: `Review request saved on this device; sync needs attention: ${result.error}` }
         : result.queued
           ? { kind: "ok", message: "Review request saved on this device. It will sync when the connection is available." }
-          : { kind: "ok", message: "Checkpoint marked for admin review." });
+          : { kind: "ok", message: "Checkpoint marked for Study Lead review." });
       if (!result.queued) await loadPublishedForms();
     } catch (error) {
       setStatus({ kind: "error", message: error.message || String(error) });
@@ -6915,7 +7015,7 @@ function DashboardApp({ session, onLogout }) {
             entity: entityText,
             originalEntity: entityText,
             sourceComponent: "manual",
-            sourceLabel: "Added by admin",
+            sourceLabel: "Added by Study Lead",
             sourceText: entityText,
             sourceQuestion: question.name || question.id || "",
             decompositionMethod: "ui_manual_entity",
@@ -6931,9 +7031,9 @@ function DashboardApp({ session, onLogout }) {
               confidence: "Manual",
               source_question: question.name || question.id || "",
               source_component: "manual",
-              source_label: "Added by admin",
+              source_label: "Added by Study Lead",
               source_text: entityText,
-              review_note: "Admin manually added this entity from the Terminology tab."
+              review_note: "A Study Lead manually added this entity from the Terminology tab."
             },
             approvedMappings: [],
             validated: false,
@@ -7681,7 +7781,7 @@ function HomePage({
           </button>
         </div>
         <div className="topbar-title">
-          <h1>Hello, {displayName || "Admin"} · Admin</h1>
+          <h1>Hello, {displayName || "Study Lead"} · Study Lead</h1>
           <p>Connect MetaForms with generated XLSForms for context and tracking.</p>
         </div>
         <div className="topbar-brand">
@@ -8042,7 +8142,7 @@ function FolderShareModal({ folder, onClose }) {
       setUsername("");
       setSuggestions([]);
       const added = (data.members || []).find((member) => member.username.toLowerCase() === nextUsername.toLowerCase());
-      const roleLabel = added?.accessRole === "field-agent" ? "field agent" : "admin";
+      const roleLabel = added?.accessRole === "field-agent" ? "Field Agent" : "Study Lead";
       setStatus({ kind: "ok", message: `Shared project ${folder.name} with ${nextUsername} as a ${roleLabel}.` });
     } catch (error) {
       setStatus({ kind: "error", message: error.message || "Could not share this project." });
@@ -8073,16 +8173,16 @@ function FolderShareModal({ folder, onClose }) {
         </label>
         {suggestions.length ? (
           <div className="username-suggestions" role="listbox" aria-label="Matching users">
-            {suggestions.map((user) => <button type="button" role="option" key={user.id || user.username} onClick={() => void addMember(user.username)}><strong>{user.username}</strong><span>{user.accessRole === "field-agent" ? "Field agent" : "Admin"}</span></button>)}
+            {suggestions.map((user) => <button type="button" role="option" key={user.id || user.username} onClick={() => void addMember(user.username)}><strong>{user.username}</strong><span>{user.accessRole === "field-agent" ? "Field Agent" : "Study Lead"}</span></button>)}
           </div>
         ) : username.trim().length >= 2 && status.kind !== "busy" ? <p className="muted">No matching users found.</p> : null}
         <div className="folder-member-list">
           <h3>People with access</h3>
-          <h4>Admins</h4>
+          <h4>Study Leads</h4>
           <div className="folder-member-row"><span>You (owner)</span><span className="muted">Owner</span></div>
           {members.filter((member) => member.accessRole !== "field-agent").length ? members.filter((member) => member.accessRole !== "field-agent").map((member) => (
             <div className="folder-member-row" key={member.userId || member.username}><span>{member.username}</span><button className="secondary small" type="button" onClick={() => void removeMember(member)}>Remove</button></div>
-          )) : <p className="muted">No other admins have access yet.</p>}
+          )) : <p className="muted">No other Study Leads have access yet.</p>}
           <h4>Field agents</h4>
           {members.filter((member) => member.accessRole === "field-agent").length ? members.filter((member) => member.accessRole === "field-agent").map((member) => (
             <div className="folder-member-row" key={member.userId || member.username}><span>{member.username}</span><button className="secondary small" type="button" onClick={() => void removeMember(member)}>Remove</button></div>
@@ -8818,7 +8918,7 @@ function PublishSettings({
       <section className="publish-setting-block">
         <div className="publish-setting-heading">
           <h3>Participant identifier</h3>
-          <p>After publishing, an admin can use a barcode as the identifier for new submissions, duplicate checks, checkpoints, and entry display.</p>
+          <p>After publishing, a Study Lead can use a barcode as the identifier for new submissions, duplicate checks, checkpoints, and entry display.</p>
         </div>
         <label className="field">
           <span>Identifier collected from respondent</span>
@@ -9692,7 +9792,7 @@ function IncompleteCheckpointsPanel({ workspaceId, viewCheckpoint }) {
                   <strong>{identifier}</strong>
                   <small>Saved {checkpoint.savedAt ? new Date(checkpoint.savedAt).toLocaleString() : "recently"}</small>
                   <small>Saved by {checkpoint.savedBy || checkpoint.userId || "an earlier account"}</small>
-                  {checkpoint.adminEditedAt ? <small>Edited by {checkpoint.adminEditedByName || checkpoint.adminEditedByUsername || "admin"}{checkpoint.adminEditedByUsername && checkpoint.adminEditedByName && checkpoint.adminEditedByUsername !== checkpoint.adminEditedByName ? ` (@${checkpoint.adminEditedByUsername})` : ""} · {new Date(checkpoint.adminEditedAt).toLocaleString()}</small> : null}
+                  {checkpoint.adminEditedAt ? <small>Edited by {checkpoint.adminEditedByName || checkpoint.adminEditedByUsername || "Study Lead"}{checkpoint.adminEditedByUsername && checkpoint.adminEditedByName && checkpoint.adminEditedByUsername !== checkpoint.adminEditedByName ? ` (@${checkpoint.adminEditedByUsername})` : ""} · {new Date(checkpoint.adminEditedAt).toLocaleString()}</small> : null}
                   {checkpoint.reviewRequestedAt ? (
                     <small className="review-requested-badge">Review requested by {checkpoint.reviewRequestedBy || "field agent"} · {new Date(checkpoint.reviewRequestedAt).toLocaleString()}</small>
                   ) : null}
@@ -9809,7 +9909,7 @@ function EntriesPanel({ form, entries, workspaceId, viewEntry, editEntry, delete
                   {entry.instanceName && entry.instanceName !== entry.id ? ` · ${entry.id}` : ""}
                 </small>
                 <small>Submitted by {entry.submittedByName || entry.submittedByUsername || entry.submittedByUserId || entry.userId || "Unknown user"}{entry.submittedByUsername && entry.submittedByName && entry.submittedByUsername !== entry.submittedByName ? ` (@${entry.submittedByUsername})` : ""}</small>
-                {entry.adminEditedAt ? <small className="admin-edit-audit">Edited by {entry.adminEditedByName || entry.adminEditedByUsername || "admin"}{entry.adminEditedByUsername && entry.adminEditedByName && entry.adminEditedByUsername !== entry.adminEditedByName ? ` (@${entry.adminEditedByUsername})` : ""} · {new Date(entry.adminEditedAt).toLocaleString()}</small> : null}
+                {entry.adminEditedAt ? <small className="admin-edit-audit">Edited by {entry.adminEditedByName || entry.adminEditedByUsername || "Study Lead"}{entry.adminEditedByUsername && entry.adminEditedByName && entry.adminEditedByUsername !== entry.adminEditedByName ? ` (@${entry.adminEditedByUsername})` : ""} · {new Date(entry.adminEditedAt).toLocaleString()}</small> : null}
                 {entry.reviewRequestedAt ? <small className="review-request-note">Review requested by {entry.reviewRequestedBy || "field agent"} · {new Date(entry.reviewRequestedAt).toLocaleString()}</small> : null}
               </div>
               <div className="entry-actions">
@@ -10286,7 +10386,7 @@ function TerminologyPanel({ form, workspace, terminology = {}, status, runTermin
 	                        <p>{activeEntity.terminology || activeVocabularyOption.label}: {activeEntity.code}</p>
 	                      </>
 	                    ) : activeEntity.validationStatus === "auto_approved" ? (
-                        <p>Suggested match found, but it still needs admin review.</p>
+                        <p>Suggested match found, but it still needs Study Lead review.</p>
 	                    ) : (
 	                      <p>{activeEntity.validationStatus === "unmapped_confirmed" ? "Unmapped confirmed" : "No mapper suggestion"}</p>
 	                    )}
@@ -15267,7 +15367,7 @@ function FillForm({ workspaceId, accessCode, entryId = "", checkpointAnswers = n
       for (const [name, value] of Object.entries(calculatedAnswers)) {
         if (visibleNames.has(name) || name === primaryIdentifierVariable) checkpointData[name] = value;
       }
-      setStatus({ kind: "busy", message: "Saving admin changes..." });
+      setStatus({ kind: "busy", message: "Saving Study Lead changes..." });
       try {
         if (!validation.errors.length) {
           const result = await requestJson(`${formApiBase}/checkpoints/${encodeURIComponent(adminCheckpointIdentifier)}/submit`, {
@@ -15567,7 +15667,7 @@ function EntryViewer({ workspaceId = "", accessCode = "", entryId = "", checkpoi
         </div>
       </header>
       <main className="fill-card entry-view-card">
-        {entry.adminEditedAt ? <p className="muted admin-edit-audit">Edited by {entry.adminEditedByName || entry.adminEditedByUsername || "admin"}{entry.adminEditedByUsername && entry.adminEditedByName && entry.adminEditedByUsername !== entry.adminEditedByName ? ` (@${entry.adminEditedByUsername})` : ""} · {new Date(entry.adminEditedAt).toLocaleString()}</p> : null}
+        {entry.adminEditedAt ? <p className="muted admin-edit-audit">Edited by {entry.adminEditedByName || entry.adminEditedByUsername || "Study Lead"}{entry.adminEditedByUsername && entry.adminEditedByName && entry.adminEditedByUsername !== entry.adminEditedByName ? ` (@${entry.adminEditedByUsername})` : ""} · {new Date(entry.adminEditedAt).toLocaleString()}</p> : null}
         {questionsToShow.map((question) => (
           <PreviewField
             key={question.id}

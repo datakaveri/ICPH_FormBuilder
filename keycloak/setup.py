@@ -8,7 +8,7 @@ Creates:
                    (carried in the standard realm_access.roles claim)
     - client       icph-form-builder (public SPA, Authorization Code + PKCE,
                    offline_access scope for offline sign-in)
-    - users        admin, admin2, admin3 -> icph-study-lead
+    - users        studylead, studylead2, studylead3 -> icph-study-lead
                    dashboardadmin          -> icph-admin
                    fieldagent             -> icph-field-agent
 Safe to re-run (409 Conflict is treated as 'already exists').
@@ -33,11 +33,11 @@ ROLES = [(ADMIN_ROLE, "Views the cross-project study status dashboard"),
          (STUDY_LEAD_ROLE, "Builds, publishes and reviews assigned study forms"),
          (FIELD_AGENT_ROLE, "Collects and reviews entries for published forms")]
 # (username, password, first name, last name, role)
-USERS = [(os.environ.get("APP_ADMIN_USERNAME", "admin"), os.environ.get("APP_ADMIN_PASSWORD", "password"),
+USERS = [(os.environ.get("APP_ADMIN_USERNAME", "studylead"), os.environ.get("APP_ADMIN_PASSWORD", "password"),
           "ICPH", "Study Lead", STUDY_LEAD_ROLE),
-         (os.environ.get("APP_ADMIN2_USERNAME", "admin2"), os.environ.get("APP_ADMIN2_PASSWORD", "password2"),
+         (os.environ.get("APP_ADMIN2_USERNAME", "studylead2"), os.environ.get("APP_ADMIN2_PASSWORD", "password2"),
           "ICPH", "Study Lead Two", STUDY_LEAD_ROLE),
-         (os.environ.get("APP_ADMIN3_USERNAME", "admin3"), os.environ.get("APP_ADMIN3_PASSWORD", "password3"),
+         (os.environ.get("APP_ADMIN3_USERNAME", "studylead3"), os.environ.get("APP_ADMIN3_PASSWORD", "password3"),
           "ICPH", "Study Lead Three", STUDY_LEAD_ROLE),
          (os.environ.get("APP_DASHBOARD_ADMIN_USERNAME", "dashboardadmin"), os.environ.get("APP_DASHBOARD_ADMIN_PASSWORD", "dashboardadmin"),
           "ICPH", "Dashboard Admin", ADMIN_ROLE),
@@ -182,6 +182,48 @@ if DIRECTORY_CLIENT_SECRET:
     api("POST", f"/realms/{REALM}/users/{service_user['id']}/role-mappings/clients/{realm_management['id']}", directory_roles)
 
 # 4. users -------------------------------------------------------------------
+# Rename the old sample study-lead usernames in place so existing accounts keep
+# their IDs, passwords, and role mappings. If a destination already exists,
+# leave the legacy account untouched instead of risking an account collision.
+legacy_study_lead_usernames = {
+    "APP_ADMIN_USERNAME": ("admin", "studylead"),
+    "APP_ADMIN2_USERNAME": ("admin2", "studylead2"),
+    "APP_ADMIN3_USERNAME": ("admin3", "studylead3"),
+}
+rename_candidates = []
+for username_env, (old_username, new_username) in legacy_study_lead_usernames.items():
+    if os.environ.get(username_env):
+        continue
+    old_users = jget(f"/realms/{REALM}/users?username={urllib.parse.quote(old_username)}&exact=true")
+    new_users = jget(f"/realms/{REALM}/users?username={urllib.parse.quote(new_username)}&exact=true")
+    if old_users and not new_users:
+        legacy_user = old_users[0]
+        current_roles = jget(f"/realms/{REALM}/users/{legacy_user['id']}/role-mappings/realm")
+        role_names = {role["name"] for role in current_roles}
+        if STUDY_LEAD_ROLE not in role_names or ADMIN_ROLE in role_names:
+            continue
+        rename_candidates.append((old_username, new_username, legacy_user))
+
+if rename_candidates:
+    # Keycloak 26 protects usernames unless the realm's "Edit username"
+    # setting is enabled. Enable it only for this migration, then restore the
+    # original setting even if one of the user updates fails.
+    realm_settings = jget(f"/realms/{REALM}")
+    edit_username_was_enabled = bool(realm_settings.get("editUsernameAllowed"))
+    if not edit_username_was_enabled:
+        api("PUT", f"/realms/{REALM}", {**realm_settings, "editUsernameAllowed": True})
+    try:
+        for old_username, new_username, legacy_user in rename_candidates:
+            step(f"rename sample user {old_username} -> {new_username}")
+            api("PUT", f"/realms/{REALM}/users/{legacy_user['id']}", {
+                **legacy_user,
+                "username": new_username,
+                "email": f"{new_username}@icph.local",
+            })
+    finally:
+        if not edit_username_was_enabled:
+            api("PUT", f"/realms/{REALM}", {**realm_settings, "editUsernameAllowed": False})
+
 for username, password, first, last, role_name in USERS:
     step(f"user {username} -> {role_name}")
     api("POST", f"/realms/{REALM}/users", {

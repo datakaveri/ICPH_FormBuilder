@@ -20,6 +20,13 @@ that role can read the cross-project overview only. In another Keycloak,
 rename the old role, create both roles, and assign the new `icph-admin` role
 to the people who should see the overview.
 
+The local setup also renames the old sample accounts `admin`, `admin2`, and
+`admin3` to `studylead`, `studylead2`, and `studylead3` in place, preserving
+their passwords and role mappings. Existing accounts named `studylead*` are
+left untouched if a destination name is already in use. Keycloak's username
+editing setting is enabled only while that one-time rename runs, then restored
+to its previous value.
+
 ## Required before deploying the new app version
 
 ### 1. Offer the `offline_access` scope on the client
@@ -41,8 +48,8 @@ New clients get it by default, so it is usually already there.
 Optional: to allow offline sign-in for field agents only, remove
 `offline_access` from `default-roles-icph` and add it under
 **Realm roles → `icph-field-agent` → Associated roles**. Keycloak refuses
-offline tokens to users without the role, so after moving it, check that an
-admin can still sign in.
+offline tokens to users without the role, so after moving it, check that a
+study lead can still sign in as `studylead`.
 
 ## Session lifetimes
 

@@ -39,7 +39,12 @@ const keycloakRealm = process.env.KEYCLOAK_REALM || "icph";
 const keycloakClientId = process.env.KEYCLOAK_CLIENT_ID || "icph-form-builder";
 const keycloakDirectoryClientId = process.env.KEYCLOAK_DIRECTORY_CLIENT_ID || "icph-user-directory";
 const keycloakDirectoryClientSecret = process.env.KEYCLOAK_DIRECTORY_CLIENT_SECRET || "";
-const legacyOwnerUsername = process.env.ICPH_LEGACY_OWNER_USERNAME || "admin";
+const legacyOwnerUsernames = new Set(
+  (process.env.ICPH_LEGACY_OWNER_USERNAME || "admin,studylead")
+    .split(",")
+    .map((username) => username.trim())
+    .filter(Boolean)
+);
 const keycloakIssuer = `${keycloakPublicUrl}/realms/${keycloakRealm}`;
 // Days a signed-in user may keep working offline before the app needs Keycloak
 // to confirm the login again. Keep it below the realm's Offline Session Idle.
@@ -191,7 +196,7 @@ async function requireRole(req, ...roles) {
     error.statusCode = 403;
     throw error;
   }
-  if (user.roles.includes(STUDY_LEAD_ROLE) && user.username === legacyOwnerUsername && !legacyOwnershipClaimed.has(user.id)) {
+  if (user.roles.includes(STUDY_LEAD_ROLE) && legacyOwnerUsernames.has(user.username) && !legacyOwnershipClaimed.has(user.id)) {
     await store.claimLegacyOwnership(user.id);
     legacyOwnershipClaimed.add(user.id);
   }
@@ -302,6 +307,38 @@ async function addProjectOwnerNames(projects) {
     ...project,
     studyLead: names.get(project.studyLeadId) || project.studyLeadId || "—"
   }));
+}
+
+async function listKeycloakStudyLeads() {
+  const token = await keycloakDirectoryAccessToken();
+  const users = [];
+  const pageSize = 100;
+  for (let first = 0; ; first += pageSize) {
+    const url = new URL(`${keycloakUrl}/admin/realms/${encodeURIComponent(keycloakRealm)}/users`);
+    url.searchParams.set("first", String(first));
+    url.searchParams.set("max", String(pageSize));
+    const response = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
+    if (!response.ok) throw new Error(`Could not list Keycloak users (${response.status}).`);
+    const page = await response.json();
+    users.push(...(Array.isArray(page) ? page : []));
+    if (!Array.isArray(page) || page.length < pageSize) break;
+  }
+  const candidates = users.filter((user) => user.enabled !== false && user.id);
+  const leads = await Promise.all(candidates.map(async (user) => {
+    const response = await fetch(
+      `${keycloakUrl}/admin/realms/${encodeURIComponent(keycloakRealm)}/users/${encodeURIComponent(user.id)}/role-mappings/realm`,
+      { headers: { authorization: `Bearer ${token}` } }
+    );
+    if (!response.ok) throw new Error(`Could not inspect Keycloak roles (${response.status}).`);
+    const roles = await response.json();
+    if (!Array.isArray(roles) || !roles.some((role) => role.name === STUDY_LEAD_ROLE)) return null;
+    return {
+      id: String(user.id),
+      username: String(user.username || ""),
+      name: [user.firstName, user.lastName].filter(Boolean).join(" ") || user.username || String(user.id)
+    };
+  }));
+  return leads.filter(Boolean);
 }
 
 function cleanRespondentAccessCode(value) {
@@ -3807,7 +3844,13 @@ const server = createServer((req, res) => requestContext.run({ user: null }, asy
     if (pathname === "/api/profile" && ["GET", "PUT"].includes(req.method)) {
       const profileUser = await requireRole(req, STUDY_LEAD_ROLE, FIELD_AGENT_ROLE);
       if (req.method === "GET") {
-        const profile = await store.getUserProfile(profileUser.id);
+        let profile = await store.getUserProfile(profileUser.id);
+        if (profile && profile.username !== profileUser.username) {
+          const displayName = profile.displayName === profile.username
+            ? profileUser.username
+            : profile.displayName;
+          profile = await store.saveUserProfile(profileUser.id, profileUser.username, displayName);
+        }
         return jsonResponse(res, 200, {
           ok: true,
           username: profileUser.username,
@@ -3949,7 +3992,22 @@ const server = createServer((req, res) => requestContext.run({ user: null }, asy
     if (req.method === "GET" && pathname === "/api/admin/projects") {
       await requireRole(req, ADMIN_ROLE);
       const projects = await addProjectOwnerNames(await store.listAdminProjectSummaries());
-      return jsonResponse(res, 200, { ok: true, projects });
+      let studyLeads;
+      let studyLeadDirectoryAvailable = true;
+      try {
+        studyLeads = await listKeycloakStudyLeads();
+      } catch (error) {
+        studyLeadDirectoryAvailable = false;
+        console.warn("[admin dashboard] Could not list study leads from Keycloak:", error.message);
+        studyLeads = [...new Map(projects
+          .filter((project) => project.studyLeadId)
+          .map((project) => [project.studyLeadId, {
+            id: project.studyLeadId,
+            username: "",
+            name: project.studyLead || project.studyLeadId
+          }])).values()];
+      }
+      return jsonResponse(res, 200, { ok: true, projects, studyLeads, studyLeadDirectoryAvailable });
     }
     const formArchiveActionMatch = pathname.match(/^\/api\/forms\/([^/]+)\/(restore|permanent-delete)$/);
     const formWorkspaceMatch = pathname.match(/^\/api\/forms\/([^/]+)(?:\/|$)/);
