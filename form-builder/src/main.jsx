@@ -54,6 +54,9 @@ import {
   X
 } from "lucide-react";
 import "./styles.css";
+import { OverviewDashboard } from "./dashboard.jsx";
+import { ThemeToggle } from "./theme.jsx";
+import { EmptyState } from "./motion.jsx";
 import { ADMIN_ROLE, STUDY_LEAD_ROLE, FIELD_AGENT_ROLE, authHeaders, authSession, configureAuth, confirmSessionEnded, initAuth, login, logout, reconfirmSession } from "./auth.js";
 import { configureConnectivity, isOnline, onConnectivityChange, reportNetworkFailure, reportNetworkSuccess } from "./connectivity.js";
 import cdpgLogo from "./assets/cdpg-logo.png";
@@ -3826,6 +3829,7 @@ function App() {
     return <FolderVisualizationPage folderId={decodeURIComponent(path.replace("/project-visualization/", "").split("/")[0] || "")} />;
   }
   if (path === "/profile") return <ProfileGate />;
+  if (path === "/overview") return <OverviewGate />;
   if (path.startsWith("/respondent")) {
     const initialCode = decodeURIComponent(path.replace(/^\/respondent\/?/, "").split("/")[0] || "");
     return <FieldAgentGate>{() => <RespondentPortal initialCode={initialCode} />}</FieldAgentGate>;
@@ -4080,6 +4084,7 @@ function FolderVisualizationPage({ folderId }) {
     <div className="app-shell folder-visualization-page">
       <header className="topbar home-topbar">
         <div className="topbar-actions">
+          <ThemeToggle />
           <button className="secondary topbar-home" type="button" onClick={() => window.close()}>
             <Home size={16} /> Close
           </button>
@@ -4326,147 +4331,21 @@ function AdminApp() {
   return <DashboardApp session={session} onLogout={() => logout("/")} />;
 }
 
-function CentralAdminDashboard({ session, onLogout }) {
-  const [projects, setProjects] = useState([]);
-  const [studyLeads, setStudyLeads] = useState([]);
-  const [studyLeadDirectoryAvailable, setStudyLeadDirectoryAvailable] = useState(true);
-  const [distributionMetric, setDistributionMetric] = useState("projects");
-  const [status, setStatus] = useState({ kind: "busy", message: "Loading projects…" });
-  const refresh = async () => {
-    setStatus({ kind: "busy", message: "Loading projects…" });
-    try {
-      const data = await requestJson("/api/admin/projects");
-      setProjects(data.projects || []);
-      setStudyLeads(data.studyLeads || []);
-      setStudyLeadDirectoryAvailable(data.studyLeadDirectoryAvailable !== false);
-      setStatus({ kind: "ok", message: "Project overview is up to date." });
-    } catch (error) {
-      setStatus({ kind: "error", message: error.message || "Could not load projects." });
-    }
-  };
-  useEffect(() => { void refresh(); }, []);
-  const totalForms = projects.reduce((sum, project) => sum + project.formCount, 0);
-  const totalSubmissions = projects.reduce((sum, project) => sum + project.submissionCount, 0);
-  const publishedProjects = projects.filter((project) => project.publishedFormCount > 0).length;
-
+function CentralAdminDashboard({ session, onLogout, role = "admin", showBack = false }) {
   return (
     <div className="central-admin-shell">
       <header className="central-admin-topbar">
-        <a className="central-admin-brand" href="#admin-overview" aria-label="ICPH dashboard home"><BrandLogos /></a>
+        <a className="central-admin-brand" href="/" aria-label="ICPH home"><BrandLogos /></a>
         <div className="central-admin-topbar-actions">
+          <ThemeToggle className="secondary small" />
+          {showBack ? <button className="secondary small" onClick={() => window.location.assign("/")}><Home size={15} /> Back to my forms</button> : null}
           <span className="central-admin-user"><span className="central-admin-avatar" aria-hidden="true">{String(session.username || "A").slice(0, 1).toUpperCase()}</span><span>{session.username}</span></span>
-          <button className="secondary small" onClick={() => void refresh()} disabled={status.kind === "busy"}><RefreshCw size={15} /> Refresh</button>
           <button className="secondary small" onClick={onLogout}><X size={15} /> Sign out</button>
         </div>
       </header>
-      <div className="central-admin-frame">
-        <aside className="central-admin-sidebar" aria-label="Dashboard sections">
-          <div className="central-admin-sidebar-label">Workspace</div>
-          <nav>
-            <a className="active" href="#admin-overview"><Home size={17} /> Overview</a>
-            <a href="#study-lead-breakdown"><Users size={17} /> Study Leads</a>
-            <a href="#all-projects"><FolderOpen size={17} /> Projects</a>
-          </nav>
-          <div className="central-admin-sidebar-footer"><span className="central-admin-sidebar-dot" /> Admin Dashboard</div>
-        </aside>
-        <main className="central-admin-content" id="admin-overview">
-          <div className="central-admin-breadcrumb"><span>Home</span><ChevronRight size={14} /><strong>Dashboard</strong></div>
-          <div className="central-admin-page-heading">
-            <div><span className="eyebrow">ICPH · ADMIN</span><h1>Study overview</h1><p>Projects and activity across all study leads.</p></div>
-          </div>
-          {status.kind === "error" ? <div className="status-line error"><AlertCircle size={16} /><span>{status.message}</span></div> : null}
-          <section className="central-admin-metrics" aria-label="Study overview totals">
-            <article><span className="central-admin-metric-icon"><FolderOpen size={17} /></span><span>Projects</span><strong>{projects.length}</strong></article>
-            <article><span className="central-admin-metric-icon"><CheckCircle2 size={17} /></span><span>Published projects</span><strong>{publishedProjects}</strong></article>
-            <article><span className="central-admin-metric-icon"><ClipboardList size={17} /></span><span>Forms</span><strong>{totalForms}</strong></article>
-            <article><span className="central-admin-metric-icon"><BarChart3 size={17} /></span><span>Submissions</span><strong>{totalSubmissions}</strong></article>
-            <article title={studyLeadDirectoryAvailable ? "Enabled Keycloak accounts with the Study Lead role" : "Connect the Keycloak user directory to count all Study Lead accounts"}>
-              <span className="central-admin-metric-icon"><Users size={17} /></span><span>Study Leads</span><strong>{studyLeadDirectoryAvailable ? studyLeads.length : "—"}</strong>
-              {!studyLeadDirectoryAvailable ? <small>Directory unavailable</small> : null}
-            </article>
-          </section>
-          <section className="central-admin-breakdown" id="study-lead-breakdown" aria-labelledby="study-lead-breakdown-title">
-            <div className="central-admin-section-heading central-admin-breakdown-heading">
-              <div><h2 id="study-lead-breakdown-title">Study lead breakdown</h2><p>Projects and forms assigned to each study lead.</p></div>
-              <div className="central-admin-toggle" role="group" aria-label="Study lead chart metric">
-                <button type="button" className={distributionMetric === "projects" ? "active" : ""} aria-pressed={distributionMetric === "projects"} onClick={() => setDistributionMetric("projects")}>Projects</button>
-                <button type="button" className={distributionMetric === "forms" ? "active" : ""} aria-pressed={distributionMetric === "forms"} onClick={() => setDistributionMetric("forms")}>Forms</button>
-              </div>
-            </div>
-            <StudyLeadDistribution projects={projects} studyLeads={studyLeads} metric={distributionMetric} />
-            {!studyLeadDirectoryAvailable ? <p className="central-admin-directory-note">The chart includes project owners found in the project data. Configure the Keycloak directory connection to include study leads who have no projects.</p> : null}
-          </section>
-          <section className="central-admin-projects" id="all-projects">
-            <div className="central-admin-section-heading"><div><h2>All projects</h2><p>Current form and submission totals for each study lead project.</p></div></div>
-            {status.kind === "busy" && !projects.length ? <p className="central-admin-empty">Loading projects…</p> : projects.length ? (
-              <div className="central-admin-table-wrap"><table><thead><tr><th>Project</th><th>Study lead</th><th>Status</th><th>Forms</th><th>Published</th><th>Submissions</th><th>Last updated</th></tr></thead>
-                <tbody>{projects.map((project) => <tr key={project.id}><td><strong>{project.name}</strong></td><td className="central-admin-owner">{project.studyLead || project.studyLeadId || "—"}</td><td><span className={`project-status status-${project.status.toLowerCase().replaceAll(" ", "-")}`}>{project.status}</span></td><td>{project.formCount}</td><td>{project.publishedFormCount}</td><td>{project.submissionCount}</td><td>{project.updatedAt ? new Date(project.updatedAt).toLocaleDateString() : "—"}</td></tr>)}</tbody>
-              </table></div>
-            ) : status.kind !== "busy" ? <p className="central-admin-empty">No projects have been created yet.</p> : null}
-          </section>
-        </main>
-      </div>
-    </div>
-  );
-}
-
-function StudyLeadDistribution({ projects, studyLeads, metric }) {
-  const measure = metric === "forms" ? "forms" : "projects";
-  const counts = new Map(studyLeads.map((lead) => [lead.id, { ...lead, value: 0 }]));
-  for (const project of projects) {
-    const ownerId = project.studyLeadId || "unassigned";
-    if (!counts.has(ownerId)) {
-      counts.set(ownerId, {
-        id: ownerId,
-        name: project.studyLead || (ownerId === "unassigned" ? "Unassigned" : ownerId),
-        username: "",
-        value: 0
-      });
-    }
-    counts.get(ownerId).value += measure === "forms" ? Number(project.formCount || 0) : 1;
-  }
-  const items = [...counts.values()].sort((a, b) => a.name.localeCompare(b.name));
-  const total = items.reduce((sum, item) => sum + item.value, 0);
-  const center = 130;
-  const radius = 108;
-  let angle = -Math.PI / 2;
-  const palette = ["#2675df", "#429b7f", "#d88a31", "#7c61b5", "#d65b63", "#5b7a93"];
-  const slices = items.map((item, index) => ({ ...item, index, color: palette[index % palette.length] })).filter((item) => item.value > 0).map((item) => {
-    const span = item.value / total * Math.PI * 2;
-    const start = angle;
-    angle += span;
-    const end = angle;
-    const startPoint = { x: center + radius * Math.cos(start), y: center + radius * Math.sin(start) };
-    const endPoint = { x: center + radius * Math.cos(end), y: center + radius * Math.sin(end) };
-    const path = span > Math.PI * 1.999
-      ? ""
-      : `M ${center} ${center} L ${startPoint.x} ${startPoint.y} A ${radius} ${radius} 0 ${span > Math.PI ? 1 : 0} 1 ${endPoint.x} ${endPoint.y} Z`;
-    return { ...item, path };
-  });
-
-  return (
-    <div className="central-admin-chart-layout">
-      <div className="central-admin-pie-wrap">
-        {total ? (
-          <svg className="central-admin-pie" viewBox="0 0 260 260" role="img" aria-label={`${total} total ${measure} across study leads`}>
-            {slices.map((slice) => (
-              slice.path ? <path key={slice.id} d={slice.path} fill={slice.color} stroke="white" strokeWidth="2" aria-label={`${slice.name}: ${slice.value} ${measure}`}><title>{slice.name}: {slice.value} {measure}</title></path>
-                : <circle key={slice.id} cx={center} cy={center} r={radius} fill={slice.color} aria-label={`${slice.name}: ${slice.value} ${measure}`}><title>{slice.name}: {slice.value} {measure}</title></circle>
-            ))}
-          </svg>
-        ) : (
-          <div className="central-admin-pie-empty">No {measure} yet</div>
-        )}
-      </div>
-      <ul className="central-admin-chart-legend" aria-label={`${measure} by study lead`}>
-        {items.length ? items.map((item, index) => (
-          <li key={item.id}>
-            <span className="central-admin-legend-swatch" style={{ backgroundColor: palette[index % palette.length] }} aria-hidden="true" />
-            <span className="central-admin-legend-name" title={item.name}>{item.name}</span>
-            <strong>{item.value}</strong>
-          </li>
-        )) : <li className="central-admin-legend-empty">No study leads found.</li>}
-      </ul>
+      <main className="central-admin-content central-admin-overview" id="admin-overview">
+        <OverviewDashboard role={role} requestJson={requestJson} />
+      </main>
     </div>
   );
 }
@@ -4498,7 +4377,10 @@ function AccessLanding({ message = "", session }) {
             <h1>ICPH Forms</h1>
             <p>Choose how you want to continue.</p>
           </div>
-          <BrandLogos variant="access" />
+          <div className="access-head-side">
+            <BrandLogos variant="access" />
+            <ThemeToggle className="secondary small" />
+          </div>
         </div>
 
         <div className="access-role-tabs" aria-label="Choose access type">
@@ -4582,6 +4464,16 @@ function AccessLanding({ message = "", session }) {
       </main>
     </div>
   );
+}
+
+// /overview: the same dashboard, for study leads (their own projects) and admins (all).
+function OverviewGate() {
+  const { session, authMessage } = useAuthSession();
+  if (!session) return <div className="access-shell"><main className="access-card"><p>Loading…</p></main></div>;
+  const isAdmin = session.authenticated && session.roles.includes(ADMIN_ROLE);
+  const isStudyLead = session.authenticated && session.roles.includes(STUDY_LEAD_ROLE);
+  if (!isAdmin && !isStudyLead) return <AccessLanding message={authMessage} session={session} />;
+  return <CentralAdminDashboard session={session} onLogout={() => logout("/")} role={isAdmin ? "admin" : "study-lead"} showBack={!isAdmin} />;
 }
 
 function ProfileGate() {
@@ -4816,6 +4708,7 @@ function ProfilePage({ session }) {
     <div className="app-shell">
       <header className="topbar home-topbar">
         <div className="topbar-actions">
+          <ThemeToggle />
           <button className="secondary" type="button" onClick={() => window.location.assign(isStudyLead ? "/" : "/field-agent")}>
             <ChevronLeft size={16} /> Back
           </button>
@@ -5514,6 +5407,7 @@ function FieldAgentPortal({ session, onLogout, onSessionExpired }) {
     <div className="app-shell">
       <header className="topbar field-agent-topbar">
         <div className="topbar-actions">
+          <ThemeToggle />
           <button className="secondary topbar-home" type="button" onClick={() => window.location.assign("/profile")}>
             <UserPlus size={15} /> Profile <NotificationDot count={unreadNotificationCount} />
           </button>
@@ -5780,10 +5674,7 @@ function FieldAgentPortal({ session, onLogout, onSessionExpired }) {
               </div>
             </>
           ) : (
-            <div className="panel empty-state tall">
-              <ClipboardList size={36} />
-              <p>No published forms yet.</p>
-            </div>
+            <EmptyState kind="forms" title="No published forms yet" text="When a study lead publishes a form for you, it shows up here. Or press “Enter form code” at the top." />
           )}
         </section>
       </main>
@@ -7773,6 +7664,10 @@ function HomePage({
     <>
       <header className="topbar home-topbar">
         <div className="topbar-actions">
+          <button className="secondary topbar-home" type="button" onClick={() => window.location.assign("/overview")}>
+            <BarChart3 size={15} /> Overview
+          </button>
+          <ThemeToggle />
           <button className="secondary topbar-home" type="button" onClick={() => window.location.assign("/profile")}>
             <UserPlus size={15} /> Profile <NotificationDot count={unreadNotificationCount} />
           </button>
@@ -7830,10 +7725,7 @@ function HomePage({
             </div>
           </div>
 	          {forms.length === 0 ? (
-            <div className="empty-state tall">
-              <ClipboardList size={36} />
-              <p>No XLS forms yet.</p>
-            </div>
+            <EmptyState kind="forms" title="No forms yet" text="Press New to build one, or Upload XLS to bring in a form you already have." />
 	          ) : (
 	            <div className="forms-list">
 	              {versionCards.map((group) => {
@@ -8054,7 +7946,7 @@ function FoldersPanel({ folders = [], forms = [], createFolder, deleteFolder, cr
           <div><h2>Projects</h2><p>Organise forms outside MetaForms.</p></div>
           <button className="icon-button" type="button" onClick={createFolder} aria-label="Create project"><Plus size={18} /></button>
       </div>
-        {!folders.length ? <p className="muted">No projects yet.</p> : (
+        {!folders.length ? <EmptyState kind="projects" compact title="No projects yet" text="Press + above to make one. A project groups the forms of one study." /> : (
         <div className="folder-list">
           {folders.map((folder) => {
             const folderForms = visibleFolderForms(folder.id);
@@ -8330,10 +8222,7 @@ function SchemaDocumentsPanel({ documents, summary, status, uploadSchemaDocument
         <p className="schema-warning">One or more documents need processing before they can appear as searchable/linkable MetaForm context.</p>
       ) : null}
       {documents.length === 0 ? (
-        <div className="empty-state compact">
-          <FileText size={28} />
-          <p>No MetaForms uploaded yet.</p>
-        </div>
+        <EmptyState kind="metaforms" compact title="No MetaForms uploaded yet" text="Upload one to keep study background next to your forms." />
       ) : (
         <div className="schema-doc-list">
           {documents.map((document) => (
@@ -9137,6 +9026,7 @@ function BuilderPage(props) {
     <>
       <header className="topbar form-topbar">
         <div className="topbar-actions">
+          <ThemeToggle />
           <button className="secondary topbar-home" onClick={backHome}><Home size={18} /> Home</button>
           <button className="secondary topbar-logout" onClick={() => onLogout?.()}>
             <X size={14} /> Logout
@@ -15477,6 +15367,7 @@ function FillForm({ workspaceId, accessCode, entryId = "", checkpointAnswers = n
           </div>
         )}
         <div className="fill-header-actions">
+          <ThemeToggle className="secondary small" />
           {secondaryLanguage && !useOdkViewer ? (
             <div className="language-switcher">
               <button className={languageMode === "default" ? "active" : ""} type="button" onClick={() => setLanguageMode("default")}>English</button>
@@ -15663,6 +15554,7 @@ function EntryViewer({ workspaceId = "", accessCode = "", entryId = "", checkpoi
           <p>{entry.isIncompleteCheckpoint ? "Incomplete entry" : entry.instanceName || entry.displayName || entry.id} · {new Date(entry.submittedAt).toLocaleString()}</p>
         </div>
         <div className="fill-header-actions">
+          <ThemeToggle className="secondary small" />
           {workspaceId ? <button className="primary small" type="button" onClick={editViewedResponse}><TextCursorInput size={14} /> Edit</button> : null}
         </div>
       </header>

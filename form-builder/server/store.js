@@ -70,6 +70,210 @@ export async function listAdminProjectSummaries() {
   });
 }
 
+// ---- dashboard -------------------------------------------------------------
+
+// Numbers for the overview dashboard. Every chart is computed with all of the
+// current filters except its own, so choosing a bar keeps its neighbours
+// visible while everything else narrows to the choice.
+//
+//   filters: { lead, project, form, agent, from, to, rangeFrom, rangeTo, tz }
+//   scope:   { leadUserId } limits the data to one study lead's projects.
+//            Leave it empty for the admin view of everything.
+//
+// Only counts and names leave this function. Answers given in a response are
+// never read, so the dashboard cannot expose participant data.
+const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+export async function dashboardOverview(filters = {}, scope = {}) {
+  const tzRow = filters.tz
+    ? (await query("SELECT 1 FROM pg_timezone_names WHERE name = $1 LIMIT 1", [String(filters.tz)])).rows[0]
+    : null;
+  const tz = tzRow ? String(filters.tz) : "UTC";
+  const day = (value) => (DAY_PATTERN.test(String(value || "")) ? String(value) : "");
+  const f = {
+    lead: String(filters.lead || ""),
+    project: String(filters.project || ""),
+    form: String(filters.form || ""),
+    agent: String(filters.agent || ""),
+    from: day(filters.from),
+    to: day(filters.to),
+    rangeFrom: day(filters.rangeFrom),
+    rangeTo: day(filters.rangeTo)
+  };
+
+  // Builds one statement with its own numbered parameters.
+  function build(exclude, tail) {
+    const params = [];
+    const p = (value) => { params.push(value); return `$${params.length}`; };
+    const tzParam = p(tz);
+    const leadParam = scope.leadUserId ? p(scope.leadUserId) : "";
+    const scopeSql = leadParam
+      ? `AND (d.owner_user_id = ${leadParam} OR EXISTS (
+            SELECT 1 FROM folder_members m WHERE m.folder_id = d.id AND m.user_id = ${leadParam} AND m.access_role = 'admin'))`
+      : "";
+    const looseScopeSql = leadParam ? `AND fm.owner_user_id = ${leadParam}` : "";
+    // Built on first use, so a statement only binds the parameters it references.
+    const lazy = (make) => { let made; return () => (made ||= make()); };
+    const entryConds = lazy(() => [
+      ...(f.agent && exclude !== "agent" ? [`e.user_id = ${p(f.agent)}`] : []),
+      ...(exclude === "date" ? [] : [
+        f.from ? `e.day >= ${p(f.from)}::date` : "",
+        f.to ? `e.day <= ${p(f.to)}::date` : ""
+      ].filter(Boolean))
+    ]);
+    const projectConds = lazy(() => [
+      ...(f.lead && exclude !== "lead" ? [`p.lead_id = ${p(f.lead)}`] : []),
+      ...(f.project && exclude !== "project" ? [`p.project_id = ${p(f.project)}`] : [])
+    ]);
+    const formOn = lazy(() => (f.form && exclude !== "form" ? ` AND sf.workspace_id = ${p(f.form)}` : ""));
+    const sql = `
+      WITH proj AS (
+        SELECT d.id AS project_id, d.name AS project_name, d.owner_user_id AS lead_id
+          FROM folders d WHERE true ${scopeSql}
+        UNION ALL
+        -- Forms made outside any project are grouped under their owner, so
+        -- they still show up in the counts.
+        SELECT DISTINCT 'loose:' || coalesce(fm.owner_user_id, ''), 'General forms', fm.owner_user_id
+          FROM forms fm WHERE fm.folder_id IS NULL AND fm.deleted_at IS NULL ${looseScopeSql}
+      ), sf AS (
+        SELECT fm.workspace_id, proj.project_id,
+               coalesce(nullif(fm.draft->>'title', ''), fm.workspace_id) AS form_title,
+               fm.xml IS NOT NULL AS published
+          FROM forms fm JOIN proj ON proj.project_id = coalesce(fm.folder_id, 'loose:' || coalesce(fm.owner_user_id, ''))
+         WHERE fm.deleted_at IS NULL
+      ), eok AS (
+        SELECT x.workspace_id, x.id, coalesce(x.user_id, '') AS user_id, x.submitted_at,
+               x.review_requested_at, x.review_requested_by,
+               x.data->>'submittedByUsername' AS data_username,
+               (x.submitted_at AT TIME ZONE ${tzParam})::date AS day
+          FROM entries x WHERE x.data->>'submissionStatus' IS DISTINCT FROM 'incomplete'
+      )
+      ${tail({ p, get entryConds() { return entryConds(); }, get projectConds() { return projectConds(); }, get formOn() { return formOn(); } })}`;
+    return { sql, params };
+  }
+  const entryOn = (conds) => conds.map((c) => ` AND ${c}`).join("");
+  const projectWhere = (conds) => (conds.length ? `WHERE ${conds.join(" AND ")}` : "");
+  // proj -> sf -> eok, with the filters that apply to this chart.
+  const chain = ({ entryConds, projectConds, formOn }) => `
+        FROM proj p
+        LEFT JOIN sf ON sf.project_id = p.project_id${formOn}
+        LEFT JOIN eok e ON e.workspace_id = sf.workspace_id${entryOn(entryConds)}
+        LEFT JOIN user_profiles up ON up.user_id = e.user_id
+        ${projectWhere(projectConds)}`;
+  const run = async (exclude, tail) => {
+    const { sql, params } = build(exclude, tail);
+    return (await query(sql, params)).rows;
+  };
+
+  const [
+    [totals], [structure], byLead, byProject, byForm, byAgent, byDay, latest, flagged, partial
+  ] = await Promise.all([
+    run("", (c) => `SELECT count(e.id)::int AS responses,
+        count(e.id) FILTER (WHERE e.review_requested_at IS NOT NULL)::int AS flagged,
+        count(DISTINCT e.user_id) FILTER (WHERE e.user_id <> '')::int AS active_agents
+        ${chain(c)}`),
+    run("", (c) => `SELECT count(DISTINCT p.project_id)::int AS projects,
+        count(DISTINCT sf.workspace_id)::int AS forms,
+        count(DISTINCT sf.workspace_id) FILTER (WHERE sf.published)::int AS published_forms
+        FROM proj p LEFT JOIN sf ON sf.project_id = p.project_id${c.formOn}
+        ${projectWhere(c.projectConds)}${f.form ? `${c.projectConds.length ? " AND" : "WHERE"} sf.workspace_id IS NOT NULL` : ""}`),
+    run("lead", (c) => `SELECT p.lead_id AS id,
+        count(DISTINCT p.project_id)::int AS projects,
+        (SELECT count(*)::int FROM sf s2 JOIN proj p2 ON p2.project_id = s2.project_id WHERE p2.lead_id = p.lead_id) AS forms,
+        count(e.id)::int AS responses,
+        count(e.id) FILTER (WHERE e.review_requested_at IS NOT NULL)::int AS flagged
+        ${chain(c)} GROUP BY p.lead_id`),
+    run("project", (c) => `SELECT p.project_id AS id, p.project_name AS name, p.lead_id AS "leadId",
+        (SELECT count(*)::int FROM sf s2 WHERE s2.project_id = p.project_id) AS forms,
+        (SELECT count(*)::int FROM sf s2 WHERE s2.project_id = p.project_id AND s2.published) AS "publishedForms",
+        count(e.id)::int AS responses,
+        count(e.id) FILTER (WHERE e.review_requested_at IS NOT NULL)::int AS flagged,
+        max(e.submitted_at) AS "lastResponseAt"
+        ${chain(c)} GROUP BY p.project_id, p.project_name, p.lead_id`),
+    run("form", (c) => `SELECT sf.workspace_id AS id, sf.form_title AS name, sf.published,
+        p.project_id AS "projectId", p.project_name AS "projectName",
+        count(e.id)::int AS responses,
+        count(e.id) FILTER (WHERE e.review_requested_at IS NOT NULL)::int AS flagged,
+        count(DISTINCT e.user_id) FILTER (WHERE e.user_id <> '')::int AS agents,
+        max(e.submitted_at) AS "lastResponseAt"
+        ${chain(c)}${c.projectConds.length ? " AND" : " WHERE"} sf.workspace_id IS NOT NULL
+        GROUP BY sf.workspace_id, sf.form_title, sf.published, p.project_id, p.project_name`),
+    run("agent", (c) => `, people AS (
+          SELECT m.user_id, sf2.workspace_id FROM folder_members m
+            JOIN sf sf2 ON sf2.project_id = m.folder_id WHERE m.access_role = 'field-agent'
+          UNION
+          SELECT a.user_id, a.workspace_id FROM form_field_agents a
+            JOIN sf sf2 ON sf2.workspace_id = a.workspace_id
+          UNION
+          SELECT e2.user_id, e2.workspace_id FROM eok e2
+            JOIN sf sf2 ON sf2.workspace_id = e2.workspace_id WHERE e2.user_id <> ''
+        )
+        SELECT pe.user_id AS id,
+          coalesce(max(up.display_name), max(up.username), max(e.data_username),
+                   (SELECT max(m.username) FROM folder_members m WHERE m.user_id = pe.user_id), '') AS name,
+          count(DISTINCT sf.workspace_id)::int AS forms, count(DISTINCT p.project_id)::int AS projects,
+          count(e.id)::int AS responses,
+          count(e.id) FILTER (WHERE e.review_requested_at IS NOT NULL)::int AS flagged,
+          (SELECT max(z.submitted_at) FROM entries z WHERE z.user_id = pe.user_id) AS "lastResponseAt",
+          bool_or(EXISTS (SELECT 1 FROM folders o WHERE o.owner_user_id = pe.user_id)) AS "isStudyLead"
+        FROM proj p
+        JOIN sf ON sf.project_id = p.project_id${c.formOn}
+        JOIN people pe ON pe.workspace_id = sf.workspace_id
+        LEFT JOIN user_profiles up ON up.user_id = pe.user_id
+        LEFT JOIN eok e ON e.workspace_id = sf.workspace_id AND e.user_id = pe.user_id${entryOn(c.entryConds)}
+        ${projectWhere(c.projectConds)}
+        GROUP BY pe.user_id`),
+    run("date", (c) => `SELECT e.day::text AS day, count(e.id)::int AS responses
+        FROM proj p JOIN sf ON sf.project_id = p.project_id${c.formOn}
+        JOIN eok e ON e.workspace_id = sf.workspace_id${entryOn(c.entryConds)}
+          ${f.rangeFrom ? `AND e.day >= ${c.p(f.rangeFrom)}::date` : ""}
+          ${f.rangeTo ? `AND e.day <= ${c.p(f.rangeTo)}::date` : ""}
+        ${projectWhere(c.projectConds)} GROUP BY e.day ORDER BY e.day`),
+    run("", (c) => `SELECT e.id, e.submitted_at AS "submittedAt", e.user_id AS "agentId",
+        coalesce(up.display_name, up.username, e.data_username, '') AS "agentName",
+        sf.workspace_id AS "formId", sf.form_title AS "formName", p.project_name AS "projectName",
+        e.review_requested_at IS NOT NULL AS flagged
+        ${chain(c)}${c.projectConds.length ? " AND" : " WHERE"} e.id IS NOT NULL
+        ORDER BY e.submitted_at DESC LIMIT 12`),
+    run("", (c) => `SELECT e.id, e.review_requested_at AS "flaggedAt", e.review_requested_by AS "flaggedBy",
+        e.submitted_at AS "submittedAt", sf.workspace_id AS "formId", sf.form_title AS "formName",
+        p.project_name AS "projectName"
+        ${chain(c)}${c.projectConds.length ? " AND" : " WHERE"} e.review_requested_at IS NOT NULL
+        ORDER BY e.review_requested_at DESC LIMIT 12`),
+    run("", (c) => `SELECT count(*)::int AS count FROM respondent_checkpoints rc
+        JOIN sf ON sf.workspace_id = rc.workspace_id${c.formOn}
+        JOIN proj p ON p.project_id = sf.project_id
+        ${projectWhere(c.projectConds)}${c.projectConds.length ? " AND" : " WHERE"} true
+        ${f.agent ? `AND rc.user_id = ${c.p(f.agent)}` : ""}`)
+  ]);
+
+  return {
+    timezone: tz,
+    totals: {
+      responses: totals?.responses || 0,
+      flagged: totals?.flagged || 0,
+      activeAgents: totals?.active_agents || 0,
+      projects: structure?.projects || 0,
+      forms: structure?.forms || 0,
+      publishedForms: structure?.published_forms || 0,
+      unfinished: partial[0]?.count || 0
+    },
+    byLead,
+    byProject: byProject.map((row) => ({
+      ...row,
+      lastResponseAt: iso(row.lastResponseAt),
+      status: row.forms === 0 ? "Not started"
+        : row.publishedForms === 0 ? "In progress"
+          : row.publishedForms === row.forms ? "Published" : "Partly published"
+    })),
+    byForm: byForm.map((row) => ({ ...row, lastResponseAt: iso(row.lastResponseAt) })),
+    byAgent: byAgent.map((row) => ({ ...row, lastResponseAt: iso(row.lastResponseAt) })),
+    byDay,
+    latest: latest.map((row) => ({ ...row, submittedAt: iso(row.submittedAt) })),
+    flagged: flagged.map((row) => ({ ...row, flaggedAt: iso(row.flaggedAt), submittedAt: iso(row.submittedAt) }))
+  };
+}
+
 export async function insertFolder(id, name, ownerUserId) {
   const result = await query(
     "INSERT INTO folders (id, name, project_code, owner_user_id) VALUES ($1, $2, $1, $3) RETURNING *",

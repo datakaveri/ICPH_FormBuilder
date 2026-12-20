@@ -3989,6 +3989,52 @@ const server = createServer((req, res) => requestContext.run({ user: null }, asy
     if (req.method === "POST" && publicOdkSubmissionMatch) {
       return jsonResponse(res, 200, await submitPublicOdkEntry(decodeURIComponent(publicOdkSubmissionMatch[1]), await requestBody(req), collector));
     }
+    if (req.method === "GET" && pathname === "/api/dashboard") {
+      // Admins see every project; a study lead sees only the projects they own
+      // or have been given. Field agents have no dashboard.
+      const viewer = await requireRole(req, ADMIN_ROLE, STUDY_LEAD_ROLE);
+      const isAdmin = viewer.roles.includes(ADMIN_ROLE);
+      const filters = Object.fromEntries(url.searchParams);
+      const overview = await store.dashboardOverview(filters, isAdmin ? {} : { leadUserId: viewer.id });
+      const leadRows = [...overview.byLead];
+      const unfiltered = !filters.lead && !filters.project && !filters.form && !filters.agent;
+      if (isAdmin && unfiltered) {
+        try {
+          for (const lead of await listKeycloakStudyLeads()) {
+            if (!leadRows.some((row) => row.id === lead.id)) leadRows.push({ id: lead.id, projects: 0, forms: 0, responses: 0, flagged: 0 });
+          }
+        } catch (error) {
+          console.warn("[dashboard] Could not list study leads from Keycloak:", error.message);
+        }
+      }
+      const named = await addProjectOwnerNames(leadRows.map((row) => ({ studyLeadId: row.id })));
+      const leadNames = new Map(leadRows.map((row, index) => [row.id, row.id ? named[index].studyLead : "Not assigned"]));
+      // If the sign-in service cannot give a name, fall back to the saved
+      // profile name, then to the signed-in person's own username.
+      for (const row of leadRows) {
+        if (!row.id || leadNames.get(row.id) !== row.id) continue;
+        const profile = await store.getUserProfile(row.id).catch(() => null);
+        const fallback = profile?.displayName || profile?.username || (row.id === viewer.id ? viewer.username : "");
+        if (fallback) leadNames.set(row.id, fallback);
+      }
+      // "General forms" holds a person's forms that are not in any project. An
+      // admin sees one per study lead, so add whose it is.
+      const withOwner = (id, name) => (isAdmin && String(id || "").startsWith("loose:")
+        ? `${name} · ${leadNames.get(String(id).slice(6) || null) || "Not assigned"}`
+        : name);
+      return jsonResponse(res, 200, {
+        ok: true,
+        viewer: isAdmin ? "admin" : "study-lead",
+        ...overview,
+        byLead: leadRows.map((row) => ({ ...row, name: leadNames.get(row.id) })),
+        byProject: overview.byProject.map((row) => ({
+          ...row,
+          name: withOwner(row.id, row.name),
+          leadName: leadNames.get(row.leadId) || leadNames.get("") || "Not assigned"
+        })),
+        byForm: overview.byForm.map((row) => ({ ...row, projectName: withOwner(row.projectId, row.projectName) }))
+      });
+    }
     if (req.method === "GET" && pathname === "/api/admin/projects") {
       await requireRole(req, ADMIN_ROLE);
       const projects = await addProjectOwnerNames(await store.listAdminProjectSummaries());

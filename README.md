@@ -112,9 +112,23 @@ Keycloak role claim.
 
 For a new install, `docker compose up --build -d` runs Keycloak setup as part
 of startup. The admin dashboard is available at `http://localhost:5174` after
-signing in with the dashboard account. It shows project status, form counts,
-published form counts, and submission counts. Change the sample passwords in
+signing in with the dashboard account. It is an overview of every project:
+responses over time, and responses by project, form, field agent and study lead.
+Clicking any bar, name or day narrows the whole page to it, and a table below
+shows the detail. Study leads open the same page from **Overview** on their home
+screen (`/overview`); they see only their own projects. It shows counts, names
+and dates only, never what people answered. Forms made outside a project are
+grouped under "General forms". Change the sample passwords in
 `.env` before using the app beyond local development.
+
+Every page has a **Dark mode / Light mode** button in its header. The choice is
+remembered on that device; until someone picks one, the app follows the
+device's light/dark setting. The sign-in page is served by Keycloak on its own
+address, so it always follows the device setting. Its styles are in
+`keycloak/themes/icph/login/resources/css/custom.css`. New colours in
+`form-builder/src/styles.css` should use the theme variables (`--bg-*`,
+`--ink-*`, `--ln-*`, or the base ones like `--panel` and `--text`) so they
+change with the theme.
 
 The API is exposed at:
 

@@ -418,3 +418,85 @@ h1#kc-page-title {
     font-size: 24px;
   }
 }
+
+/* Dark mode. The sign-in page lives on its own address, so it cannot read the
+   app's saved choice; it follows the device's light/dark setting instead. The
+   app does the same until a person picks a theme with its toggle. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --icph-primary: #2f7bf0;
+    --icph-primary-dark: #8ab4fe;
+    --icph-primary-light: #4a93f0;
+    --icph-soft: #182132;
+    --icph-page-bg: #0d1218;
+    --icph-text: #e6ebf5;
+    --icph-muted: #9ba7bb;
+    --icph-line: #2b3444;
+    --icph-danger: #f87264;
+    --icph-ok: #4cc38a;
+  }
+
+  .login-pf body {
+    background: linear-gradient(180deg, #0f141c, #0b0f15);
+    background-attachment: fixed;
+  }
+
+  .icph-navbar {
+    background: rgba(20, 26, 35, 0.94);
+  }
+
+  /* The logo artwork is dark, so it sits on a light plate. */
+  .header-logos {
+    padding: 6px 14px;
+    border-radius: 12px;
+    background: #eef2f9;
+  }
+
+  .logo-divider {
+    background: #c3ccdb;
+  }
+
+  #custom-card-pf {
+    background: #141a23;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45), 0 0 0 1px #2b3444;
+  }
+
+  .custom-pf-c-form-control {
+    background: #1b2230;
+    color: #e6ebf5;
+  }
+
+  .custom-pf-c-form-control::placeholder {
+    color: #8794a9;
+  }
+
+  .custom-pf-c-button {
+    background: #1b2230;
+    color: #e6ebf5;
+  }
+
+  .login-pf a:hover {
+    color: #b9d3ff !important;
+  }
+
+  .password-toggle-btn {
+    color: #9ba7bb;
+  }
+
+  .icph-alert-error {
+    border-color: #6b2c27;
+    background: #2b1a19;
+  }
+
+  .icph-alert-success {
+    border-color: #1f5a3f;
+    background: #14261d;
+  }
+
+  .icph-alert-warning {
+    border-color: #6b5320;
+    background: #2b2210;
+    color: #f0c36a;
+  }
+}
